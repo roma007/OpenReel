@@ -57,8 +57,9 @@ function walk(dir) {
   return out;
 }
 
-/** 需要上传的文件类型（白名单）。 */
+/** 需要上传的文件类型（白名单）。未签名的 Tauri Android 产物不分发。 */
 function shouldUpload(name) {
+  if (/-unsigned\.apk$/i.test(name)) return false;
   return (
     /\.(apk|dmg|exe|msi|sig|zip)$/i.test(name) ||
     /\.app\.tar\.gz$/i.test(name)
