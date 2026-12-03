@@ -97,7 +97,8 @@ export default function UpdatePage() {
       {!IS_WINDOWS ? (
         <Card className="p-6">
           <p className="text-sm text-muted-foreground leading-relaxed">
-            当前平台（macOS）不支持应用内在线升级，请前往源代码仓库下载最新版本。
+            当前平台（macOS）不支持应用内在线升级，请前往官网下载最新版本：
+            https://www.openapp.asia/products/openreel/
           </p>
         </Card>
       ) : (

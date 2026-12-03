@@ -1,20 +1,18 @@
 import { getHttpClient } from '../utils/httpClient';
 
 /**
- * 在线升级检查服务（移动端 Android / TV 共用）。
+ * 在线升级检查服务（移动端 Android / TV / TV Launcher 共用）。
  *
- * 数据源优先级：
- * 1. 自有服务器 `https://openreel.openapp.asia/updates/mobile.json`
- *    （GitHub Actions 发版时直传，国内访问稳定）；
- * 2. GitHub Releases API 兜底。
+ * 数据源只有自有服务器：`https://openreel.openapp.asia/updates/mobile.json`
+ * （GitHub Actions 发版时直传）。项目不再依赖 GitHub，也不回退 GitHub API。
  *
  * - 当前版本号由调用端提供（RN 侧 Constants.expoConfig.version）。
  * - APK 资产匹配前缀区分端：
  *   - 移动端：`app-release-v`（build.gradle 铁律命名）
  *   - TV 端：`openreel-tv-release-v`（CI 重命名，避免与移动端同名冲突）
+ *   - TV Launcher：`openreel-tv-launcher-release-v`
  */
 
-export const GITHUB_REPO = 'roma007/openreel';
 export const SERVER_MANIFEST_URL = 'https://openreel.openapp.asia/updates/mobile.json';
 
 export interface LatestRelease {
@@ -32,78 +30,39 @@ export interface ReleaseAsset {
   size: number;
 }
 
-interface GithubReleaseResponse {
-  tag_name?: string;
-  body?: string;
-  assets?: Array<{
-    name?: string;
-    browser_download_url?: string;
-    size?: number;
-  }>;
-}
-
 interface ServerManifest {
   version?: string;
   notes?: string;
   assets?: Array<{ name?: string; downloadUrl?: string; size?: number }>;
 }
 
-/** 读自有服务器的升级清单；格式非法或网络失败时返回 null。 */
-async function fetchServerLatestRelease(): Promise<LatestRelease | null> {
-  try {
-    const res = await getHttpClient().get(SERVER_MANIFEST_URL, {
-      mode: 'cors',
-      timeout: 15000,
-    });
-    const data = res.data as ServerManifest;
-    if (!data || typeof data.version !== 'string' || !data.version) return null;
-    const assets = (Array.isArray(data.assets) ? data.assets : [])
+/**
+ * 拉取最新版本信息。
+ *
+ * 服务器在未正式发版时返回占位清单（version `0.0.0`、assets 为空），
+ * 调用端用 compareVersions 判断后即为「已是最新」，不会误报更新。
+ * 网络失败直接抛错，由 UI 展示「检查失败」；不再回退 GitHub。
+ */
+export async function fetchLatestRelease(): Promise<LatestRelease> {
+  const res = await getHttpClient().get(SERVER_MANIFEST_URL, {
+    mode: 'cors',
+    timeout: 15000,
+  });
+  const data = res.data as ServerManifest;
+  if (!data || typeof data.version !== 'string' || !data.version) {
+    throw new Error('未获取到版本信息');
+  }
+  return {
+    version: data.version.replace(/^v/i, ''),
+    notes: typeof data.notes === 'string' ? data.notes : '',
+    assets: (Array.isArray(data.assets) ? data.assets : [])
       .filter((a) => a && typeof a.name === 'string' && typeof a.downloadUrl === 'string')
       .map((a) => ({
         name: a.name as string,
         downloadUrl: a.downloadUrl as string,
         size: typeof a.size === 'number' ? a.size : 0,
-      }));
-    if (assets.length === 0) return null;
-    return {
-      version: data.version.replace(/^v/i, ''),
-      notes: typeof data.notes === 'string' ? data.notes : '',
-      assets,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** 拉取 GitHub 最新 Release 信息（兜底） */
-async function fetchGithubLatestRelease(): Promise<LatestRelease> {
-  const url = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-  const res = await getHttpClient().get(url, {
-    mode: 'cors',
-    headers: { Accept: 'application/vnd.github+json' },
-    timeout: 15000,
-  });
-  const data = res.data as GithubReleaseResponse;
-  const tag = typeof data?.tag_name === 'string' ? data.tag_name : '';
-  if (!tag) throw new Error('未获取到版本信息');
-  return {
-    version: tag.replace(/^v/i, ''),
-    notes: typeof data.body === 'string' ? data.body : '',
-    assets: (Array.isArray(data.assets) ? data.assets : [])
-      .filter((a) => a && typeof a.name === 'string' && typeof a.browser_download_url === 'string')
-      .map((a) => ({
-        name: a.name as string,
-        downloadUrl: a.browser_download_url as string,
-        size: typeof a.size === 'number' ? a.size : 0,
       })),
   };
-}
-
-/** 拉取最新版本信息：自有服务器优先，失败回退 GitHub Release。 */
-export async function fetchLatestRelease(): Promise<LatestRelease> {
-  const server = await fetchServerLatestRelease();
-  if (server) return server;
-  return fetchGithubLatestRelease();
 }
 
 /**

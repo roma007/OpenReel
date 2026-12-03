@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, Image } from 'react-native';
-import { ArrowLeft, GitPullRequest, Scale, FolderTree, ShieldCheck, ChevronRight, FileText, Globe } from 'lucide-react-native';
+import { ArrowLeft, RefreshCw, Scale, FolderTree, ShieldCheck, ChevronRight, FileText, Globe } from 'lucide-react-native';
 import { useThemeColors } from '../themes/useThemeColors';
 import { useThemeStore } from '../themes/store';
 import { useScaledFontSize } from '../themes/useScaledFontSize';
@@ -13,7 +13,6 @@ interface Props {
   navigation: any;
 }
 
-const REPO_URL = 'https://github.com/roma007/OpenReel';
 /** 官网统一入口：产品介绍、隐私政策与各端安装包都在 OpenApp 官网。 */
 const SITE_URL = 'https://www.openapp.asia';
 const PRODUCT_URL = 'https://www.openapp.asia/products/openreel/';
@@ -30,9 +29,9 @@ const PRINCIPLES = [
     desc: '片库、观看记录、收藏全部只存在你自己的设备上，不经过任何服务器。',
   },
   {
-    icon: GitPullRequest,
-    title: '开源共建',
-    desc: '遵循 MIT 协议公开源代码，欢迎反馈问题与提交改进。',
+    icon: RefreshCw,
+    title: '持续维护',
+    desc: '功能与兼容性持续更新，问题反馈可通过官网联系我们。',
   },
 ];
 
@@ -146,21 +145,6 @@ export default function AboutScreen({ navigation }: Props) {
           <Text style={[styles.note, { marginTop: 6 }]}>
             {`${SITE_URL}/products/openreel/`}
           </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>源代码</Text>
-          <Text style={styles.note}>
-            本应用遵循 MIT 协议开源。遇到问题或有改进建议，欢迎到仓库提交 Issue 或 Pull Request。
-          </Text>
-          <TouchableOpacity
-            style={[styles.repoLink, { marginTop: 10 }]}
-            activeOpacity={0.7}
-            onPress={() => Linking.openURL(REPO_URL)}
-          >
-            <GitPullRequest size={16} color={colors.text} />
-            <Text style={styles.repoText}>{REPO_URL}</Text>
-          </TouchableOpacity>
         </View>
 
         <TouchableOpacity

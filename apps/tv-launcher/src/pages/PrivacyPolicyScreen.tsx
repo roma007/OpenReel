@@ -72,7 +72,7 @@ export function PrivacyPolicyScreen() {
         </View>
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>7. 联系我们</Text>
-          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>可通过 GitHub 仓库 Issues 联系：https://github.com/roma007/OpenReel</Text>
+          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>可访问官网隐私政策：https://www.openapp.asia/legal/privacy/openreel/ ，或发送邮件至 mengfeng007@hotmail.com。</Text>
         </View>
         <View style={styles.footerActions}>
           <TVFocusable id="privacy-policy-disagree" onPress={handleExit}>

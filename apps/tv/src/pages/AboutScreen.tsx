@@ -8,7 +8,6 @@ import { TVPageHeader } from '../components/TVPageHeader';
 import { TVFocusable } from '../focus/TVFocusable';
 import { TV_LAYOUT, tv } from '../theme/tokens';
 
-const REPO_URL = 'https://github.com/roma007/OpenReel';
 /** 官网统一入口：产品介绍、隐私政策与各端安装包都在 OpenApp 官网。 */
 const SITE_URL = 'https://www.openapp.asia';
 const PRODUCT_URL = 'https://www.openapp.asia/products/openreel/';
@@ -16,13 +15,13 @@ const PRODUCT_URL = 'https://www.openapp.asia/products/openreel/';
 const PRINCIPLES: Array<{ title: string; desc: string }> = [
   { title: '片源自备', desc: '应用不内置、不分发任何内容资源。片源由使用者自行添加和管理。' },
   { title: '数据本地', desc: '片库、观看记录、收藏全部只存在你自己的设备上，不经过任何服务器。' },
-  { title: '开源共建', desc: '遵循 MIT 协议公开源代码，欢迎反馈问题与提交改进。' },
+  { title: '持续维护', desc: '功能与兼容性持续更新，问题反馈可通过官网联系我们。' },
 ];
 
 /**
  * TV 关于我们页。
- * 与手机端差异：源码链接在电视上无法点开浏览器，改为「显示仓库地址 + 可复制」
- * （复制走剪贴板，供用户在电脑上查看），版权声明入口仍是可聚焦行。
+ * 与手机端差异：官网链接在电视上无法直接点开浏览器，改为「显示地址 + 可复制」，
+ * 版权声明入口仍是可聚焦行。
  */
 export function AboutScreen() {
   const colors = useThemeColors();
@@ -30,7 +29,6 @@ export function AboutScreen() {
   const nav = useNavigation<any>();
   // 卡片/行底遵循「卡片透明度」，与移动端 AboutScreen 一致（按钮不套，移动端按钮亦未套）
   const cardOpacity = useThemeStore((s) => s.cardOpacity);
-  const [copyNote, setCopyNote] = React.useState<string | null>(null);
   const [siteNote, setSiteNote] = React.useState<string | null>(null);
 
   return (
@@ -113,48 +111,6 @@ export function AboutScreen() {
           </View>
           {siteNote ? (
             <Text style={[styles.para, { color: colors.mutedForeground, fontSize: scale(15) }]}>{siteNote}</Text>
-          ) : null}
-        </View>
-
-        <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
-          <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>源代码</Text>
-          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>
-            本应用遵循 MIT 协议开源。遇到问题或有改进建议，欢迎到仓库提交 Issue 或 Pull Request。
-          </Text>
-          <Text style={[styles.mono, { color: colors.foreground, fontSize: scale(16) }]}>{REPO_URL}</Text>
-          <View style={styles.btnRow}>
-            <TVFocusable
-              id="about-copy-repo"
-              onPress={async () => {
-                try {
-                  await Clipboard.setString(REPO_URL);
-                  setCopyNote('仓库地址已复制到剪贴板');
-                } catch (e) {
-                  setCopyNote(`复制失败：${e instanceof Error ? e.message : String(e)}`);
-                }
-              }}
-              style={[styles.btn, { backgroundColor: hexToRgba(colors.surfaceElevated, cardOpacity / 100) }]}
-              testID="tv-about-copy-repo"
-            >
-              <View style={styles.btnInner}>
-                <Text style={{ color: colors.foreground, fontSize: scale(16), fontWeight: '600' }}>复制仓库地址</Text>
-              </View>
-            </TVFocusable>
-            <TVFocusable
-              id="about-open-repo"
-              onPress={() => {
-                Linking.openURL(REPO_URL).catch(() => setCopyNote('电视上无法打开浏览器，请复制地址到电脑查看'));
-              }}
-              style={[styles.btn, { backgroundColor: hexToRgba(colors.surfaceElevated, cardOpacity / 100) }]}
-              testID="tv-about-open-repo"
-            >
-              <View style={styles.btnInner}>
-                <Text style={{ color: colors.foreground, fontSize: scale(16), fontWeight: '600' }}>尝试打开链接</Text>
-              </View>
-            </TVFocusable>
-          </View>
-          {copyNote ? (
-            <Text style={[styles.para, { color: colors.mutedForeground, fontSize: scale(15) }]}>{copyNote}</Text>
           ) : null}
         </View>
 

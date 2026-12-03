@@ -62,14 +62,10 @@ const PAGE_SIZE = 20;
  * 所以客户端优先读镜像小文件，直连官网只作为兜底。
  */
 /**
- * 镜像地址：首选项目服务器（每小时由 systemd 定时抓取），
- * GitHub live-data 分支降为兜底。
+ * 镜像地址：只有项目服务器（每小时由 systemd 定时抓取）。
+ * 项目不再依赖 GitHub，也不回退 GitHub / jsDelivr 镜像。
  */
-const MIRROR_URLS = [
-  'https://openreel.openapp.asia/live/hongguo/',
-  'https://raw.githubusercontent.com/roma007/openreel/live-data/packages/core/src/awards/live/hongguo/',
-  'https://cdn.jsdelivr.net/gh/roma007/openreel@live-data/packages/core/src/awards/live/hongguo/',
-];
+const MIRROR_URLS = ['https://openreel.openapp.asia/live/hongguo/'];
 const REQUEST_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',

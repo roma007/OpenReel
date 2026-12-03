@@ -43,7 +43,7 @@ const MAIN_ENTRIES: Entry[] = [
 const HELP_ENTRIES: Entry[] = [
   { key: 'help', label: '帮助中心', route: 'HelpCenter', desc: '常见问题与使用说明' },
   { key: 'about', label: '关于我们', route: 'About', desc: '版本信息' },
-  { key: 'license', label: '版权声明', route: 'License', desc: '开源许可' },
+  { key: 'license', label: '版权声明', route: 'License', desc: '版权与许可' },
 ];
 
 interface SystemEntry {

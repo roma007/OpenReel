@@ -49,7 +49,7 @@ export default function LicensePage() {
         <h2 className="font-semibold mb-3">软件许可</h2>
         <div className="space-y-3 text-sm text-muted-foreground leading-relaxed">
           <p>
-            本软件以 MIT 协议开源。软件代码的许可协议仅适用于代码本身，
+            本软件以 MIT 协议发布。软件代码的许可协议仅适用于代码本身，
             不涉及使用者自行添加的片源内容及第三方资源的权利归属。
           </p>
           <p>MIT License · Copyright © 2026 roma</p>

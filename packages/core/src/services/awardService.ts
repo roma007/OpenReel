@@ -23,14 +23,10 @@ import type {
 const CACHE_KEY = 'awards.catalog.v1';
 /**
  * 榜单包远程地址。
- * 首选项目自己的服务器（每天增量生成，见 scripts/gen-awards.mjs --incremental）；
- * GitHub 两个镜像降为兜底，服务器故障时客户端仍能读到最后一份可用包。
+ * 只有项目自己的服务器（每天增量生成，见 scripts/gen-awards.mjs --incremental）；
+ * 项目不再依赖 GitHub，也不回退 GitHub / jsDelivr 镜像。
  */
-const REMOTE_URLS = [
-  'https://openreel.openapp.asia/awards/award-catalog.json',
-  'https://cdn.jsdelivr.net/gh/roma007/openreel@master/packages/core/src/awards/award-catalog.json',
-  'https://raw.githubusercontent.com/roma007/openreel/master/packages/core/src/awards/award-catalog.json',
-];
+const REMOTE_URLS = ['https://openreel.openapp.asia/awards/award-catalog.json'];
 /** 远程榜单包最短检查间隔：24h（避免每次进榜单页都打网络）。 */
 const REMOTE_CHECK_INTERVAL_MS = 24 * 3600 * 1000;
 /** 单条找片最多自动入库的预览项数量，防止一个片名把多个错误版本一起收进来。 */

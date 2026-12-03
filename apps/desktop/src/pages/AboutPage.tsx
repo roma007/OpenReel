@@ -2,10 +2,9 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { ArrowLeft, Github, Scale, Monitor, Smartphone, Apple, FolderTree, Globe } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Scale, Monitor, Smartphone, Apple, FolderTree, Globe } from 'lucide-react';
 import { useBackgroundStore } from '../themes/backgroundStore';
 
-const REPO_URL = 'https://github.com/roma007/OpenReel';
 /** 官网统一入口：产品介绍、隐私政策与各端安装包都在 OpenApp 官网。 */
 const SITE_URL = 'https://www.openapp.asia';
 const PRODUCT_URL = 'https://www.openapp.asia/products/openreel/';
@@ -27,9 +26,9 @@ const principles = [
     desc: '片库、观看记录、收藏全部只存在你自己的设备上，不经过任何服务器。',
   },
   {
-    icon: Github,
-    title: '开源共建',
-    desc: '遵循 MIT 协议公开源代码，欢迎反馈问题与提交改进。',
+    icon: RefreshCw,
+    title: '持续维护',
+    desc: '功能与兼容性持续更新，问题反馈可通过官网联系我们。',
   },
 ];
 
@@ -114,22 +113,6 @@ export default function AboutPage() {
           {SITE_URL.replace(/^https?:\/\//, '')}
         </a>
         <p className="text-xs text-muted-foreground mt-2 break-all">{PRODUCT_URL}</p>
-      </Card>
-
-      <Card className="p-6">
-        <h2 className="font-semibold mb-2">源代码</h2>
-        <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-          本应用遵循 MIT 协议开源。遇到问题或有改进建议，欢迎到仓库提交 Issue 或 Pull Request。
-        </p>
-        <a
-          href={REPO_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="inline-flex items-center gap-2 text-sm hover:text-text transition-colors break-all"
-        >
-          <Github className="size-4 shrink-0" />
-          {REPO_URL}
-        </a>
       </Card>
 
       <div className="flex justify-center">

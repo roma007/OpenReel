@@ -88,7 +88,7 @@ export default function LicenseScreen({ navigation }: Props) {
             <View style={styles.inlineInfo}>
               <Text style={styles.inlineTitle}>软件许可</Text>
               <Text style={styles.inlineDesc}>
-                本软件以 MIT 协议开源。软件代码的许可协议仅适用于代码本身，
+                本软件以 MIT 协议发布。软件代码的许可协议仅适用于代码本身，
                 不涉及使用者自行添加的片源内容及第三方资源的权利归属。
               </Text>
               <Text style={styles.licenseLine}>MIT License · Copyright © 2026 roma</Text>

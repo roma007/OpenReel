@@ -42,7 +42,7 @@ const MAIN_ENTRIES: Entry[] = [
 const HELP_ENTRIES: Entry[] = [
   { key: 'help', label: '帮助中心', route: 'HelpCenter', desc: '常见问题与使用说明' },
   { key: 'about', label: '关于我们', route: 'About', desc: '版本信息' },
-  { key: 'license', label: '版权声明', route: 'License', desc: '开源许可' },
+  { key: 'license', label: '版权声明', route: 'License', desc: '版权与许可' },
 ];
 
 /** TV 设置主页：三组卡片（对齐移动端 Sidebar 分组），所有项均为可聚焦行，遥控上下遍历 */

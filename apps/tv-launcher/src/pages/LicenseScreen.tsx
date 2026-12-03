@@ -41,7 +41,7 @@ export function LicenseScreen() {
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>软件许可</Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>
-            本软件以 MIT 协议开源。软件代码的许可协议仅适用于代码本身，不涉及使用者自行添加的片源内容及第三方资源的权利归属。
+            本软件以 MIT 协议发布。软件代码的许可协议仅适用于代码本身，不涉及使用者自行添加的片源内容及第三方资源的权利归属。
           </Text>
           <Text style={[styles.para, { color: colors.foreground, fontSize: scale(17), fontWeight: '600' }]}>
             MIT License · Copyright © 2026 roma

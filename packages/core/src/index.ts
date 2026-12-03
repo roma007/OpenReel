@@ -89,7 +89,6 @@ export {
   fetchLatestRelease,
   compareVersions,
   pickApkAsset,
-  GITHUB_REPO,
   type LatestRelease,
   type ReleaseAsset,
 } from './services/updateService';
