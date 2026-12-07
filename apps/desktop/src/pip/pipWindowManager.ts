@@ -12,9 +12,16 @@ export const PIP_MIN_SIZE = 44;
 let openSeqCounter = 0;
 let createPromise: Promise<WebviewWindow> | null = null;
 
+/**
+ * pip 打开序号（仅用于 pip 侧「同一次打开」去重）。
+ * 必须全局唯一：pip 是**常驻隐藏窗口**，主窗口刷新/热更新后计数值会归零，
+ * 若直接返回自增计数，会和 pip 侧记着的旧值撞车 → `applyOpen` 判定「同一次打开」直接 return，
+ * 表现为点了画中画按钮但窗口不弹出、主窗口却已进入「正在画中画窗口播放」状态。
+ * 用「时间戳毫秒 ×1000 + 计数」组合，唯一且远小于 Number.MAX_SAFE_INTEGER。
+ */
 export function nextOpenSeq(): number {
   openSeqCounter += 1;
-  return openSeqCounter;
+  return Date.now() * 1000 + (openSeqCounter % 1000);
 }
 
 export function ensurePipWindow(): Promise<WebviewWindow> {

@@ -60,15 +60,19 @@ export interface PipPayload {
   videoRatio?: number;
 }
 
-/** 读取主窗口写入的弹出过渡帧（读后即删，避免残留）。 */
-function readBootFrame(): string | null {
+/** 读取主窗口写入的弹出过渡帧（只读不删；由 applyOpen 统一清空，避免初始化与 applyOpen 双读丢帧）。 */
+function peekBootFrame(): string | null {
   try {
-    const v = localStorage.getItem(BOOT_FRAME_KEY);
-    if (v) localStorage.removeItem(BOOT_FRAME_KEY);
-    return v;
+    return localStorage.getItem(BOOT_FRAME_KEY);
   } catch {
     return null;
   }
+}
+
+function clearBootFrame(): void {
+  try {
+    localStorage.removeItem(BOOT_FRAME_KEY);
+  } catch {}
 }
 
 /** 主屏幕逻辑高度（macOS 左上→左下坐标换算用）。 */
@@ -189,8 +193,14 @@ function PipRoot() {
 
   // ── 靠边收缩（dock）：缩成右下角一个按钮，视频继续播放 ──
   const [pipDocked, setPipDocked] = useState(false);
+  /** 还原动画进行中：布局仍保持收缩态（避免视频元素被压成 42x6），但按钮/标题栏按常规态显示 */
+  const [restoring, setRestoring] = useState(false);
   const dockedRef = useRef(false);
   const restoreRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  /** 视频区 DOM：收缩态要保住它的尺寸（不能 display:none），否则还原后 WKWebView 视频层不重绘（画面全黑） */
+  const videoAreaRef = useRef<HTMLDivElement>(null);
+  /** 收缩瞬间的视频区尺寸（css px），收缩态按它继续布局 */
+  const dockVideoBoxRef = useRef<{ w: number; h: number } | null>(null);
   /** dock 态当前矩形（收缩/吸附后同步），供拖动增量计算用，避免 pointerdown 里异步取位置 */
   const dockRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const suppressGeoUntilRef = useRef(0);
@@ -220,7 +230,9 @@ function PipRoot() {
   } | null>(null);
 
   // 弹出过渡帧：动画期间盖住正在加载的播放器，就绪后淡出
-  const [bootFrame, setBootFrame] = useState<string | null>(() => readBootFrame());
+  // 注意：这里只「读不删」，删除交给 applyOpen —— 否则初始化读走帧后 applyOpen 再读为 null，
+  // 会把 bootFrame 置空、动画 effect 判空跳过，窗口停在 appear 动画的 from 矩形（比例不对、视频留黑边）。
+  const [bootFrame, setBootFrame] = useState<string | null>(() => peekBootFrame());
   const [frameFading, setFrameFading] = useState(false);
   const hideFrameRef = useRef(false);
   const animStartedRef = useRef(false);
@@ -327,7 +339,9 @@ function PipRoot() {
       // 新一轮打开：回到常规浮窗形态，收缩态不复用
       dockedRef.current = false;
       setPipDocked(false);
+      setRestoring(false);
       restoreRectRef.current = null;
+      dockVideoBoxRef.current = null;
       skipEligibleRef.current = (payload.currentTime ?? 0) < 2 * 60;
       lastTimeRef.current = payload.currentTime ?? 0;
       const r = payload.videoRatio;
@@ -343,7 +357,8 @@ function PipRoot() {
           videoRatioRef.current = rr;
         }
       }
-      const frame = readBootFrame();
+      const frame = peekBootFrame();
+      clearBootFrame();
       setBootFrame(frame);
       const a = payload.anim;
       if (a) {
@@ -389,7 +404,9 @@ function PipRoot() {
     // 复位收缩态：下次打开必须是常规浮窗，不能残留 44x44 停靠态
     dockedRef.current = false;
     setPipDocked(false);
+    setRestoring(false);
     restoreRectRef.current = null;
+    dockVideoBoxRef.current = null;
     void win.hide().catch(() => {});
   }, [win]);
 
@@ -402,9 +419,17 @@ function PipRoot() {
     let un: (() => void) | undefined;
     listen<PipPayload>('pip://open', (e) => applyOpen(e.payload)).then((f) => (un = f));
     listen<PipPayload>('pip://episode', (e) => {
-      setData(e.payload);
-      setPlaySourceId(e.payload.playSourceId ?? null);
       const p = e.payload;
+      // 同一集同一线路的「补发」（典型是 nextEpisode 补算，见 playerStore.updateNextEpisode）
+      // 只合并元数据，**保留 pip 自己当前的播放进度**：主窗口此时送来的 currentTime 若来自
+      // session.currentTime（陈旧值，从头看的剧集恒为 0），会覆盖 pip 正在播放的定位，
+      // 使浮窗回到片头。换集/换线路才采用新载荷给的进度（那是该集/该线路的续播点）。
+      setData((prev) =>
+        prev && prev.episodeId === p.episodeId && (prev.playSourceId ?? null) === (p.playSourceId ?? null)
+          ? { ...p, currentTime: prev.currentTime }
+          : p,
+      );
+      setPlaySourceId(p.playSourceId ?? null);
       const r = p.videoRatio;
       if (typeof r === 'number' && Number.isFinite(r) && r > 0) {
         setVideoRatio(r);
@@ -878,6 +903,23 @@ function PipRoot() {
     [findMonitorRect],
   );
 
+  /**
+   * 按当前视频比例把矩形规范化成「视频区宽高比 + 固定标题栏高」的形状。
+   * 收缩存原位、还原用原位前都要过一遍：否则一旦当时窗口比例不对（例如弹出动画没走完、
+   * 停在播放器矩形），还原回来就是「窗口是原大小、视频按比例只占中间一块」的样子。
+   */
+  const normalizeRect = useCallback(
+    (rect: { x: number; y: number; w: number; h: number }) => {
+      const r = videoRatioRef.current;
+      if (!(r > 0)) return rect;
+      const minW = Math.round(MIN_VIDEO_AREA_H * r);
+      const w = Math.max(Math.round(rect.w), minW);
+      const h = Math.max(Math.round(w / r) + HEADER_H, MIN_VIDEO_AREA_H + HEADER_H);
+      return { ...rect, w, h };
+    },
+    [],
+  );
+
   /** 收缩 ↔ 还原：复用弹出动画做双向移动+缩放，视频不卸载、继续播放。 */
   const toggleDock = useCallback(async () => {
     if (dockBusyRef.current) return;
@@ -886,16 +928,38 @@ function PipRoot() {
       const from = await readGeometry();
       suppressGeoUntilRef.current = Date.now() + APPEAR_ANIM_MS + GEO_SUPPRESS_PAD_MS;
       if (dockedRef.current) {
-        const back = await clampRect(restoreRectRef.current ?? from);
+        const back = normalizeRect(await clampRect(restoreRectRef.current ?? from));
         restoreRectRef.current = null;
-        dockedRef.current = false;
-        setPipDocked(false);
+        // 关键顺序：**先让窗口飞回原位，动画结束后再切回常规 flex 布局**。
+        // 反过来的话（先 setPipDocked(false)），窗口还是 44x44 时视频区会先塌成 44x8、
+        // 视频元素被压成 42x6，窗口放大回来后 WKWebView 不重绘视频层 → 画面只剩一小块/整块黑。
+        // restoring=true 期间：布局仍是收缩态（视频区保持原尺寸、绝对定位于标题栏下方），
+        // 但 Dock 按钮与标题栏按常规态显示，动画过程中看到的就是最终画面。
+        setRestoring(true);
         await runPipAppearAnimation(win, from, back);
+        window.setTimeout(() => {
+          dockedRef.current = false;
+          setPipDocked(false);
+          setRestoring(false);
+        }, APPEAR_ANIM_MS + 30);
+        // 原生动画是异步的（invoke 立即返回），且缩回/放大的 resize 事件全被
+        // suppressGeoUntilRef 挡掉 → 抑制到期后不会再有事件触发比例回正。
+        // 这里补一次（与 applyOpen 的处理对齐），保证窗口比例与视频一致。
+        window.setTimeout(() => {
+          if (!dockedRef.current) correctRef.current?.();
+        }, APPEAR_ANIM_MS + 950);
         return;
       }
-      restoreRectRef.current = from;
+      // 存的「原位」先按视频比例规范化，避免把不合比例的矩形当原位
+      restoreRectRef.current = normalizeRect(from);
       const to = await computeDockRect(from);
       dockRectRef.current = to;
+      // 收缩态让视频区继续保持原尺寸布局（只是被 44x44 窗口裁掉），
+      // 避免 display:none 销毁视频合成层——还原后 WKWebView 不重绘，画面全黑。
+      const areaEl = videoAreaRef.current;
+      dockVideoBoxRef.current = areaEl
+        ? { w: Math.round(areaEl.clientWidth), h: Math.round(areaEl.clientHeight) }
+        : null;
       dockedRef.current = true;
       setPipDocked(true);
       await runPipAppearAnimation(win, from, to);
@@ -903,11 +967,13 @@ function PipRoot() {
       console.error('[PipWindow] 收缩/还原失败:', err);
       dockedRef.current = false;
       setPipDocked(false);
+      setRestoring(false);
       restoreRectRef.current = null;
+      dockVideoBoxRef.current = null;
     } finally {
       dockBusyRef.current = false;
     }
-  }, [win, readGeometry, computeDockRect, clampRect]);
+  }, [win, readGeometry, computeDockRect, clampRect, normalizeRect]);
 
   /** dock 态拖动松手后：贴到所在显示器最近的一条边（距边 DOCK_MARGIN）。 */
   const snapDockToNearestEdge = useCallback(async () => {
@@ -1051,7 +1117,7 @@ function PipRoot() {
         />
       )}
       <div
-        className={`${headerCls} ${pipDocked ? 'hidden' : ''}`}
+        className={`${headerCls} ${pipDocked && !restoring ? 'hidden' : ''}`}
         style={{ height: HEADER_H }}
         onPointerDown={onHeaderPointerDown}
       >
@@ -1108,8 +1174,9 @@ function PipRoot() {
       </div>
 
       {/* 收缩态：只露出一个按钮。单击 = 还原到原位；按住拖动 = 移动小窗，松手自动贴最近边。
-          视频/标题栏/手柄用 hidden 隐藏而非卸载，保证 video 元素一直在 DOM 里持续播放。 */}
-      {pipDocked && (
+          视频/标题栏用 hidden 隐藏而非卸载，保证 video 元素一直在 DOM 里持续播放。
+          还原动画期间（restoring）隐藏按钮、按常规态显示标题栏，动画里看到的就是最终画面。 */}
+      {pipDocked && !restoring && (
         <button
           type="button"
           onPointerDown={onDockPointerDown}
@@ -1118,7 +1185,7 @@ function PipRoot() {
           onPointerCancel={onDockPointerCancel}
           title="单击还原（P）· 按住拖动可移动"
           aria-label="还原画中画，按住拖动可移动"
-          className="absolute inset-0 z-40 flex cursor-grab touch-none select-none items-center justify-center bg-transparent active:cursor-grabbing"
+          className="absolute inset-0 z-40 flex cursor-grab touch-none select-none items-center justify-center bg-black active:cursor-grabbing"
         >
           <span className="flex size-8 items-center justify-center rounded-full bg-white/15 text-white/90 transition-colors hover:bg-white/30">
             <Maximize2 className="size-4" />
@@ -1127,67 +1194,75 @@ function PipRoot() {
       )}
 
       <div
-        className={`relative flex flex-1 min-h-0 items-center justify-center bg-black ${
-          pipDocked ? 'hidden' : ''
+        ref={videoAreaRef}
+        className={`flex min-h-0 items-stretch justify-center bg-black ${
+          pipDocked ? 'pointer-events-none absolute left-0' : 'relative w-full flex-1'
         }`}
-      >
-        <div
-          className="max-h-full max-w-full"
-          style={{ width: `min(100%, calc((100vh - ${HEADER_H}px) * ${videoRatio}))` }}
-        >
-          <VideoPlayer
-            playerRef={playerRef}
-            key={`${data.episodeId}:${data.playSourceId}`}
-            keyTarget="document"
-            aspectRatio={videoRatio}
-            onLoadedMetadata={() => {
-              const v = playerRef.current?.el?.querySelector('video') as HTMLVideoElement | null | undefined;
-              if (v && v.videoWidth > 0 && v.videoHeight > 0) {
-                const r = v.videoWidth / v.videoHeight;
-                if (Number.isFinite(r) && r > 0) {
-                  setVideoRatio(r);
-                  videoRatioRef.current = r;
-                }
+        style={
+          pipDocked && dockVideoBoxRef.current
+            ? {
+                // 收缩态/还原动画期间：保持原尺寸、贴在标题栏下方（与常规布局同位置），
+                // 画布不塌缩 → 还原后视频层不会失去绘制。
+                top: HEADER_H,
+                width: dockVideoBoxRef.current.w,
+                height: dockVideoBoxRef.current.h,
               }
-            }}
-            onSpaceToggle={() => {
-              const p = playerRef.current;
-              if (p) (p.paused ? void p.play().catch(() => {}) : p.pause());
-            }}
-            sources={data.sources}
-            initialSourceId={playSourceId ?? undefined}
-            initialCurrentTime={data.currentTime}
-            volume={data.volume}
-            muted={data.muted}
-            onTimeUpdate={handleTimeUpdate}
-            onVolumeChange={handleVolumeChange}
-            overlays={
-              <PlayerOverlays
-                nextEpisodeTitle={nextEpisodeTitle}
-                overlayVisible={overlayVisible}
-                onNext={handleNext}
-                onClose={() => {
-                  setOverlayVisible(false);
-                  overlayDismissedRef.current = true;
-                }}
-                skipForwardVisible={skipForwardVisible}
-                onSkipForward={(delta) => {
-                  const video = playerRef.current?.el?.querySelector('video');
-                  if (!video) return;
-                  const target = Math.min(
-                    video.currentTime + delta,
-                    video.duration || video.currentTime + delta,
-                  );
-                  video.currentTime = target;
-                }}
-                onSkipForwardClose={() => {
-                  setSkipForwardVisible(false);
-                  skipDismissedRef.current = true;
-                }}
-              />
+            : undefined
+        }
+      >
+        <VideoPlayer
+          playerRef={playerRef}
+          key={`${data.episodeId}:${data.playSourceId}`}
+          keyTarget="document"
+          fill
+          startTime={data.currentTime}
+          onLoadedMetadata={() => {
+            const v = playerRef.current?.el?.querySelector('video') as HTMLVideoElement | null | undefined;
+            if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+              const r = v.videoWidth / v.videoHeight;
+              if (Number.isFinite(r) && r > 0) {
+                setVideoRatio(r);
+                videoRatioRef.current = r;
+              }
             }
-          />
-        </div>
+          }}
+          onSpaceToggle={() => {
+            const p = playerRef.current;
+            if (p) (p.paused ? void p.play().catch(() => {}) : p.pause());
+          }}
+          sources={data.sources}
+          initialSourceId={playSourceId ?? undefined}
+          initialCurrentTime={data.currentTime}
+          volume={data.volume}
+          muted={data.muted}
+          onTimeUpdate={handleTimeUpdate}
+          onVolumeChange={handleVolumeChange}
+          overlays={
+            <PlayerOverlays
+              nextEpisodeTitle={nextEpisodeTitle}
+              overlayVisible={overlayVisible}
+              onNext={handleNext}
+              onClose={() => {
+                setOverlayVisible(false);
+                overlayDismissedRef.current = true;
+              }}
+              skipForwardVisible={skipForwardVisible}
+              onSkipForward={(delta) => {
+                const video = playerRef.current?.el?.querySelector('video');
+                if (!video) return;
+                const target = Math.min(
+                  video.currentTime + delta,
+                  video.duration || video.currentTime + delta,
+                );
+                video.currentTime = target;
+              }}
+              onSkipForwardClose={() => {
+                setSkipForwardVisible(false);
+                skipDismissedRef.current = true;
+              }}
+            />
+          }
+        />
       </div>
 
       {/* 缩放手柄已取消：缩放命中判定与光标反馈统一由根容器的 pointer 事件负责

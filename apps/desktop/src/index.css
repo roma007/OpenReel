@@ -252,3 +252,33 @@ body.bg-image-active {
   --media-brand: var(--color-primary);
   --media-font-family: var(--font-family-sans);
 }
+/*
+ * Vidstack「填满容器」模式（VideoPlayer 的 fill，目前仅 PIP 使用）
+ *
+ * 基类样式把播放器/provider/video 三层都按 aspect-ratio 固定比例撑开：
+ *   [data-media-player][data-view-type='video'] { aspect-ratio: 16 / 9 }
+ *   [data-media-provider] { width: 100%; aspect-ratio: inherit }
+ *   [data-media-provider] video { width: 100%; height: auto; aspect-ratio: inherit; object-fit: contain }
+ * PIP 窗口尺寸由原生动画驱动、与视频比例不保证一致，若还按比例算盒子，就会出现
+ * 「窗口回来了、视频只占中间一块」。这里把三层都改成填满容器，画面比例交给 video 的
+ * object-fit: contain 自己留边（横屏按宽铺满、竖屏按高铺满）。
+ * 选择器带 [data-media-fill] 前缀，优先级高于 base.css 的 2 属性选择器。
+ */
+[data-media-fill] [data-media-player][data-view-type='video'] {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+[data-media-fill] [data-media-provider] {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+[data-media-fill] [data-media-provider] video {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: contain;
+}

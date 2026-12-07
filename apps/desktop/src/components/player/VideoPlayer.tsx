@@ -123,6 +123,19 @@ interface VideoPlayerProps {
   onLoadedMetadata?: () => void;
   /** 视频区域宽高比（width/height）。传入则按此比例撑满容器（PIP 锁比用），不传沿用固定 16:9。 */
   aspectRatio?: number;
+  /**
+   * 填满容器（PIP 用）：播放器盒 = 容器大小，画面由 `<video>` 的 `object-fit: contain` 自己留边。
+   * 与 `aspectRatio` 互斥：传入后不再用「比例算盒尺寸」，避免盒尺寸依赖 100vh/容器高度推算，
+   * 在窗口被原生动画改变尺寸后与窗口脱钩（表现为「窗口回来了、视频只占中间一块」）。
+   */
+  fill?: boolean;
+  /**
+   * 起播定位（PIP 用）：交给 vidstack 的 `currentTime` 属性（播放器自己记住并应用），
+   * 而不是只在 `canplay` 里直接改 `video.currentTime`。
+   * 原因：直接改元素时间会被播放器内部状态（currentTime=0）在加载回写时覆盖，
+   * 实测 PIP 里出现「seek 已到目标（videoCT_after=107.3），随后又从 0 开始播」。
+   */
+  startTime?: number;
 }
 
 export function VideoPlayer({
@@ -143,6 +156,8 @@ export function VideoPlayer({
   onVolumeChange,
   onLoadedMetadata,
   aspectRatio,
+  fill,
+  startTime,
 }: VideoPlayerProps) {
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
@@ -204,6 +219,50 @@ export function VideoPlayer({
   const lastFailTimeRef = useRef(0);
   const retryPendingRef = useRef(false);
   const skipNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 起播定位兜底定时器（见 guardInitialSeek） */
+  const seekGuardRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const clearSeekGuard = useCallback(() => {
+    if (seekGuardRef.current !== null) {
+      window.clearInterval(seekGuardRef.current);
+      seekGuardRef.current = null;
+    }
+  }, []);
+  /**
+   * 起播定位兜底：HLS/MSE 在 attach 源、切码率或换源后会把 `video.currentTime` 打回 0，
+   * 此时 canplay 里那一次 seek 会被吞掉（实测 PIP：`videoCT_after=160.1` 之后仍从 0 开始播）。
+   * 起播后 ~6s 内若播放位置明显落后于目标就重新定位；定位住（±5s）立即停，
+   * 一旦已经超过目标（用户手动往后拖、或本来就该继续播）也不再干预。
+   */
+  const guardInitialSeek = useCallback(
+    (video: HTMLVideoElement, target: number) => {
+      clearSeekGuard();
+      if (!(target > 0)) return;
+      const deadline = Date.now() + 6000;
+      seekGuardRef.current = window.setInterval(() => {
+        if (!video.isConnected || Date.now() > deadline) {
+          clearSeekGuard();
+          return;
+        }
+        const diff = target - video.currentTime;
+        if (Math.abs(diff) <= 5) {
+          clearSeekGuard();
+          return;
+        }
+        if (diff > 5) {
+          try {
+            video.currentTime = target;
+          } catch {
+            /* noop */
+          }
+        } else {
+          clearSeekGuard();
+        }
+      }, 400);
+    },
+    [clearSeekGuard],
+  );
+  useEffect(() => clearSeekGuard, [clearSeekGuard]);
+
   useEffect(() => {
     return () => {
       if (skipNoticeTimerRef.current) clearTimeout(skipNoticeTimerRef.current);
@@ -585,12 +644,17 @@ export function VideoPlayer({
   const src = currentSource?.url ?? '';
 
   const lockedRatio = typeof aspectRatio === 'number' && Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : null;
+  /** 填满模式（PIP）：盒 = 容器，比例交给 `<video>` 的 object-fit: contain（见 index.css 的 data-media-fill 规则）。 */
+  const fillBox = fill === true;
 
   return (
     <div
       ref={playerContainerRef}
-      className={`relative w-full bg-black rounded-lg overflow-hidden ${lockedRatio ? '' : 'aspect-video'}`}
-      style={lockedRatio ? { aspectRatio: lockedRatio } : undefined}
+      data-media-fill={fillBox ? 'true' : undefined}
+      className={`relative bg-black rounded-lg overflow-hidden ${
+        fillBox ? 'h-full w-full' : lockedRatio ? 'w-full' : 'w-full aspect-video'
+      }`}
+      style={fillBox ? undefined : lockedRatio ? { aspectRatio: lockedRatio } : undefined}
     >
       <MediaPlayer
         key={`${currentIndex}:${retryNonce}`}
@@ -599,6 +663,8 @@ export function VideoPlayer({
         autoPlay={autoPlay}
         volume={volume}
         muted={muted}
+        // 起播定位（PIP）：由播放器自己记住并应用，避免 canplay 里直接改元素时间被内部状态覆盖
+        currentTime={typeof startTime === 'number' && startTime > 0 ? startTime : undefined}
         keyTarget={keyTarget}
         keyShortcuts={KEY_SHORTCUTS}
         className="w-full h-full"
@@ -607,7 +673,8 @@ export function VideoPlayer({
         // 而 [data-media-provider]/<video> 都是 aspect-ratio:inherit + height:auto，
         // 只给外层 div 设比例的话 <video> 仍是 16:9 盒子 —— 竖屏画面会被
         // object-fit:contain 缩进扁盒子（实测只剩窗口宽 1/3）。不传时行为不变（16:9）。
-        aspectRatio={lockedRatio ? String(lockedRatio) : undefined}
+        // fill 模式改用 index.css 的 [data-media-fill] 规则把三层都改成填满容器。
+        aspectRatio={fillBox ? undefined : lockedRatio ? String(lockedRatio) : undefined}
         onProviderChange={handleProviderChange}
         onLoadedMetadata={onLoadedMetadata}
         onVolumeChange={(event) => {
@@ -643,6 +710,8 @@ export function VideoPlayer({
               } else if (resume > 0) {
                 video.currentTime = resume;
               }
+              // MSE/HLS 重新 attach 会把 currentTime 打回 0，这里补一道起播定位兜底
+              if (resume > 0) guardInitialSeek(video, resume);
               console.error(
                 `[VideoPlayer] onCanPlay: ctRef=${currentTimeRef.current.toFixed(1)}, initCT=${initialCurrentTime}, skip=${skipSeconds}, failurePos=${failurePosRef.current.toFixed(1)}, resume=${resume.toFixed(1)}, videoCT_after=${video.currentTime.toFixed(1)}`,
               );

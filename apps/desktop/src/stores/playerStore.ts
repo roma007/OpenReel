@@ -43,6 +43,12 @@ interface PlayerState {
   switchLineWithResume: (lineId: number) => Promise<void>;
   flushProgress: () => Promise<void>;
   handleTimeUpdate: (currentTime: number, duration: number) => void;
+  /**
+   * 当前真实播放位置（秒）。由播放器 timeupdate / pip 回传实时写入（currentTimeRef），
+   * 与 `session.currentTime`（仅在开播/换线路/换集时写入的「续播点」）区分开。
+   * 任何「把当前进度告诉另一个窗口」的载荷都必须用它，不能用 session.currentTime。
+   */
+  getPlaybackTime: () => number;
   updateNextEpisode: () => void;
   setSlotRect: (rect: Rect | null) => void;
 
@@ -360,6 +366,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const s2 = get().session;
       if (s2 && s2.episodeId === episodeId) {
         const { emit } = await import('@tauri-apps/api/event');
+        // 这里用 s2.currentTime 是**对的**：openPlayback 刚刚把新集的续播点写进 session.currentTime
+        // （不是播放中的陈旧值），pip 应当从新集自己的续播点起播。
         void emit('pip://episode', buildPipPayload(s2, s2.currentTime));
       }
     } finally {
@@ -444,6 +452,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     }
   },
 
+  getPlaybackTime: () => currentTimeRef.value,
+
   updateNextEpisode: () => {
     const s = get().session;
     if (!s || !s.episode) return;
@@ -452,11 +462,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         set({ session: { ...s, nextEpisode: next } });
         // PIP 数据是打开时的一次性快照：若快照里 nextEpisode 为空（如打开早于剧集列表加载），
         // 这里补算出的正确值不会自动送达 PIP，需重发 pip://episode 让浮窗能显示「下一集」。
+        // 注意：这是一次「同一集还在播」的补发，进度必须带真实播放位置（getPlaybackTime），
+        // 不能带 session.currentTime —— 那个字段只在开播/换线路时写入，播放期间恒为陈旧值
+        // （从头开始看的剧集就是 0），会把 PIP 的定位顶回片头。
         if (usePlayerStore.getState().pipActive) {
           const s2 = get().session;
           if (s2?.episodeId) {
             void import('@tauri-apps/api/event')
-              .then(({ emit }) => emit('pip://episode', buildPipPayload(s2, s2.currentTime)))
+              .then(({ emit }) => emit('pip://episode', buildPipPayload(s2, get().getPlaybackTime())))
               .catch(() => {});
           }
         }
