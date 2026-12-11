@@ -2,6 +2,9 @@
  * 将含 BEGIN...END 触发器体的 SQL 源串拆分为单条语句。
  * naive split(';') 会把触发器体内的 INSERT 分号误判为语句边界，故按
  * BEGIN/END 嵌套深度分组：仅当深度回到 0 且该行以 ';' 结尾时切分。
+ *
+ * CASE 表达式里也有 END（如同步触发器用 CASE 拼集号键），必须与 BEGIN 同等计数，
+ * 否则 CASE 的 END 会把触发器深度提前降为 0，导致触发器体在中间的 ';' 处被切断。
  */
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
@@ -11,7 +14,7 @@ export function splitSqlStatements(sql: string): string[] {
     const t = line.trim();
     if (!t || t.startsWith('--')) continue;
     buf += (buf ? '\n' : '') + line.trimEnd();
-    const begins = (t.match(/\bBEGIN\b/g) || []).length;
+    const begins = (t.match(/\bBEGIN\b/g) || []).length + (t.match(/\bCASE\b/g) || []).length;
     const ends = (t.match(/\bEND\b/g) || []).length;
     depth += begins - ends;
     if (depth <= 0 && t.endsWith(';')) {
@@ -40,6 +43,230 @@ export const PRAGMA_SQL = `
   -- 实测 Android 上 Native Heap 15MB→1.5GB 后被 OOM Killer 杀死。
   -- 低端机（可用内存 <2GB）必然复现，故此处显式指定 FILE，不依赖编译默认值。
   PRAGMA temp_store = FILE;
+`;
+
+/**
+ * 云同步表与触发器（P3）。
+ * 单独导出：移动端迁移 67 直接引用同一段 SQL，保证 schema.ts 与迁移永不漂移。
+ */
+export const SYNC_SCHEMA_SQL = `
+  -- ===== 云同步（会员可选功能，P3）=====
+  -- 只同步用户行为数据（收藏/观看进度/线路进度/不喜欢/隐藏分类），片库永不上传。
+  -- 跨端主键用 media.fingerprint（缺失回退 src:/id:），episode 用季集号。
+
+  -- 待推送变更队列：同一 (kind, entity_key) 只保留一行，本地重复写入自动合并。
+  -- media_id/episode_id 是本地行号，供 push 时按 id 现读组装 payload；
+  -- op='delete' 表示该键在本地已删除（服务端写墓碑）。
+  CREATE TABLE IF NOT EXISTS sync_outbox (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT NOT NULL,
+    entity_key   TEXT NOT NULL,
+    media_id     INTEGER,
+    episode_id   INTEGER,
+    op           TEXT NOT NULL DEFAULT 'upsert',
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    next_retry_at INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT,
+    updated_at   TEXT,
+    UNIQUE (kind, entity_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_sync_outbox_retry ON sync_outbox(next_retry_at);
+
+  -- 每条记录已知的服务端 rev，push 时作为 baseRev，用于发现「别的设备先改了」。
+  CREATE TABLE IF NOT EXISTS sync_state (
+    kind       TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    rev        INTEGER NOT NULL DEFAULT 0,
+    deleted    INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    PRIMARY KEY (kind, entity_key)
+  );
+
+  -- 单行游标：last_pull_rev 用于增量拉取；full_push_done 标记首次「用本机初始化云端」是否已做。
+  CREATE TABLE IF NOT EXISTS sync_cursor (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    last_pull_rev  INTEGER NOT NULL DEFAULT 0,
+    last_push_at   TEXT,
+    last_pull_at   TEXT,
+    full_push_done INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT
+  );
+
+  -- 未收录影片的展示信息 + 挂起待落库的进度载荷（本端采集到该片后再写入）。
+  CREATE TABLE IF NOT EXISTS cloud_stub (
+    media_key       TEXT PRIMARY KEY,
+    title           TEXT,
+    year            INTEGER,
+    type            TEXT,
+    poster_url      TEXT,
+    pending_payload TEXT,
+    updated_at      TEXT
+  );
+
+  -- 变更捕获触发器：五张行为表 × INSERT/UPDATE/DELETE。
+  -- record key 规则统一为 mediaKey(sum) | episodeKey(可选) | sourceKey(可选)：
+  --   mediaKey = fingerprint → src:<source_id>:<vod_id> → id:<media_id>
+  --   episodeKey = s<季>e<集> → e:<episode_id>（本端无该集明细时的回退）
+  --   sourceKey = watch_line_progress.source_id
+  CREATE TRIGGER IF NOT EXISTS sync_favorite_ai AFTER INSERT ON favorite BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, op, created_at, updated_at)
+    VALUES ('favorite',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id),
+      NEW.media_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_favorite_au AFTER UPDATE ON favorite BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, op, created_at, updated_at)
+    VALUES ('favorite',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id),
+      NEW.media_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_favorite_ad AFTER DELETE ON favorite BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, op, created_at, updated_at)
+    VALUES ('favorite',
+      COALESCE((SELECT fingerprint FROM media WHERE id = OLD.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = OLD.media_id ORDER BY source_id LIMIT 1),
+               'id:' || OLD.media_id),
+      OLD.media_id, 'delete', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'delete', media_id = excluded.media_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_history_ai AFTER INSERT ON watch_history BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('history',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id)
+      || '|' ||
+      CASE WHEN NEW.episode_id IS NULL OR NEW.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = NEW.episode_id),
+                         'e:' || NEW.episode_id) END,
+      NEW.media_id, NEW.episode_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_history_au AFTER UPDATE ON watch_history BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('history',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id)
+      || '|' ||
+      CASE WHEN NEW.episode_id IS NULL OR NEW.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = NEW.episode_id),
+                         'e:' || NEW.episode_id) END,
+      NEW.media_id, NEW.episode_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_history_ad AFTER DELETE ON watch_history BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('history',
+      COALESCE((SELECT fingerprint FROM media WHERE id = OLD.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = OLD.media_id ORDER BY source_id LIMIT 1),
+               'id:' || OLD.media_id)
+      || '|' ||
+      CASE WHEN OLD.episode_id IS NULL OR OLD.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = OLD.episode_id),
+                         'e:' || OLD.episode_id) END,
+      OLD.media_id, OLD.episode_id, 'delete', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'delete', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_line_progress_ai AFTER INSERT ON watch_line_progress BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('line_progress',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id)
+      || '|' ||
+      CASE WHEN NEW.episode_id IS NULL OR NEW.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = NEW.episode_id),
+                         'e:' || NEW.episode_id) END
+      || '|' || COALESCE(NEW.source_id, ''),
+      NEW.media_id, NEW.episode_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_line_progress_au AFTER UPDATE ON watch_line_progress BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('line_progress',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id)
+      || '|' ||
+      CASE WHEN NEW.episode_id IS NULL OR NEW.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = NEW.episode_id),
+                         'e:' || NEW.episode_id) END
+      || '|' || COALESCE(NEW.source_id, ''),
+      NEW.media_id, NEW.episode_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_line_progress_ad AFTER DELETE ON watch_line_progress BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, episode_id, op, created_at, updated_at)
+    VALUES ('line_progress',
+      COALESCE((SELECT fingerprint FROM media WHERE id = OLD.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = OLD.media_id ORDER BY source_id LIMIT 1),
+               'id:' || OLD.media_id)
+      || '|' ||
+      CASE WHEN OLD.episode_id IS NULL OR OLD.episode_id = 0 THEN '0'
+           ELSE COALESCE((SELECT 's' || COALESCE(season_number, 1) || 'e' || episode_number FROM episode WHERE id = OLD.episode_id),
+                         'e:' || OLD.episode_id) END
+      || '|' || COALESCE(OLD.source_id, ''),
+      OLD.media_id, OLD.episode_id, 'delete', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'delete', media_id = excluded.media_id, episode_id = excluded.episode_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_dislike_ai AFTER INSERT ON dislike BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, op, created_at, updated_at)
+    VALUES ('dislike',
+      COALESCE((SELECT fingerprint FROM media WHERE id = NEW.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = NEW.media_id ORDER BY source_id LIMIT 1),
+               'id:' || NEW.media_id),
+      NEW.media_id, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'upsert', media_id = excluded.media_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_dislike_ad AFTER DELETE ON dislike BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, media_id, op, created_at, updated_at)
+    VALUES ('dislike',
+      COALESCE((SELECT fingerprint FROM media WHERE id = OLD.media_id),
+               (SELECT 'src:' || source_id || ':' || vod_id FROM media_source WHERE media_id = OLD.media_id ORDER BY source_id LIMIT 1),
+               'id:' || OLD.media_id),
+      OLD.media_id, 'delete', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET
+      op = 'delete', media_id = excluded.media_id, updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_hidden_genre_ai AFTER INSERT ON hidden_genre BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, op, created_at, updated_at)
+    VALUES ('hidden_genre', NEW.sub_type, 'upsert', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET op = 'upsert', updated_at = excluded.updated_at;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS sync_hidden_genre_ad AFTER DELETE ON hidden_genre BEGIN
+    INSERT INTO sync_outbox (kind, entity_key, op, created_at, updated_at)
+    VALUES ('hidden_genre', OLD.sub_type, 'delete', datetime('now'), datetime('now'))
+    ON CONFLICT(kind, entity_key) DO UPDATE SET op = 'delete', updated_at = excluded.updated_at;
+  END;
 `;
 
 export const SCHEMA_SQL = `
@@ -351,6 +578,8 @@ export const SCHEMA_SQL = `
     created_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_media_change_log_created_at ON media_change_log(created_at);
+
+  ${SYNC_SCHEMA_SQL}
 `;
 
 /**

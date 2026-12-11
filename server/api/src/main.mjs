@@ -1,6 +1,6 @@
 /**
  * OpenReel API 入口。
- * 路由：健康检查 / 账号 / 会员 / 运营后台（同步接口在 P3 接入）。
+ * 路由：健康检查 / 账号 / 会员 / 云同步 / 运营后台。
  *
  * 启动：node --experimental-sqlite src/main.mjs
  */
@@ -10,6 +10,7 @@ import { openDb, createQueries } from './db.mjs';
 import { Router, RateLimiter, sendJson, startServer } from './http.mjs';
 import { registerAuthRoutes } from './auth.mjs';
 import { registerAdminRoutes } from './admin.mjs';
+import { registerSyncRoutes } from './sync.mjs';
 
 const db = openDb(config.dbPath);
 const q = createQueries(db);
@@ -66,6 +67,7 @@ router.get('/authorize', async (ctx) => {
 });
 
 registerAuthRoutes({ router, q, limiter });
+registerSyncRoutes({ router, q, limiter });
 registerAdminRoutes({ router, q });
 
 const sweep = setInterval(() => limiter.sweep(), 5 * 60_000);

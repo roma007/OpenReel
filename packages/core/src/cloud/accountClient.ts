@@ -111,6 +111,22 @@ export class AccountClient {
     return this.session;
   }
 
+  /**
+   * 带鉴权的通用请求：同步引擎复用这里的续期与 401 重试逻辑。
+   * path 以 `/` 开头、不含 `/api` 前缀（与内部 request 一致）。
+   */
+  async authedRequest<T = any>(
+    path: string,
+    options: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown } = {}
+  ): Promise<T> {
+    return this.request(path, { ...options, auth: true }) as Promise<T>;
+  }
+
+  /** 本机设备信息（同步接口需要带 fingerprint 供服务端校验设备未被踢出）。 */
+  async deviceInfo() {
+    return this.deviceIdentity.get();
+  }
+
   /** App 启动时调用：有会话则校验/续期并拉一次 /api/me。未登录返回 null（不报错）。 */
   async bootstrap(): Promise<MeResult | null> {
     const session = await this.getSession();

@@ -94,7 +94,7 @@ export {
 } from './services/updateService';
 
 // 数据库抽象层
-export { PRAGMA_SQL, SCHEMA_SQL, DROP_SYNC_REMNANTS_SQL, FAVORITE_UNIQUE_MIGRATE_SQL, splitSqlStatements } from './db/schema';
+export { PRAGMA_SQL, SCHEMA_SQL, SYNC_SCHEMA_SQL, DROP_SYNC_REMNANTS_SQL, FAVORITE_UNIQUE_MIGRATE_SQL, splitSqlStatements } from './db/schema';
 export { type DatabaseProvider, UNCATEGORIZED_GENRE, mediaMatchesFilters, resolveCollectTaskCutoff } from './db/provider';
 export {
   rowToMedia,
@@ -114,6 +114,7 @@ export { getUpdateBadgeStore, type UpdateBadgeState } from './stores/updateBadge
 // 账号 / 会员 / 云同步客户端
 export * from './cloud/types';
 export { AccountClient, defaultCloudFetch, type AccountClientOptions } from './cloud/accountClient';
+export { SyncEngine, type SyncResult, type SyncEngineOptions, type SyncKind } from './cloud/syncEngine';
 export { SessionStore, DeviceIdentity } from './cloud/session';
 export {
   getAccountClient,

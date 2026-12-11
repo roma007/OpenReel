@@ -7,6 +7,7 @@ import { getFreeDiskStorageAsync } from 'expo-file-system/legacy';
 import {
   PRAGMA_SQL,
   SCHEMA_SQL,
+  SYNC_SCHEMA_SQL,
   DROP_SYNC_REMNANTS_SQL,
   FAVORITE_UNIQUE_MIGRATE_SQL,
   splitSqlStatements,
@@ -857,6 +858,13 @@ const MIGRATIONS: Migration[] = [
       END;
       INSERT INTO media_fts(media_fts) VALUES('rebuild');
     `,
+  },
+  {
+    // v67 云同步本地表与变更捕获触发器（P3）。
+    // SQL 直接引用 core 的 SYNC_SCHEMA_SQL：与桌面端 SCHEMA_SQL 同一份定义，永不漂移。
+    version: 67,
+    description: 'create_cloud_sync_tables_and_triggers',
+    sql: SYNC_SCHEMA_SQL,
   },
 ];
 
