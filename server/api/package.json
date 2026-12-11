@@ -1,0 +1,14 @@
+{
+  "name": "openreel-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenReel 账号 / 会员 / 云同步 API（零运行时依赖，node:sqlite）",
+  "scripts": {
+    "start": "node --experimental-sqlite src/main.mjs",
+    "test": "node --experimental-sqlite --test test/"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

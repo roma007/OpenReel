@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenReel API（账号 / 会员 / 云同步）
+Documentation=file:/srv/openreel/api/app/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/srv/openreel/api/api.env
+ExecStart=/usr/bin/docker run --rm --name openreel-api \
+  --user 1000:1000 \
+  --env-file /srv/openreel/api/api.env \
+  -v /srv/openreel/api/app:/app:ro \
+  -v /srv/openreel/api/data:/data \
+  -p 127.0.0.1:8100:8100 \
+  node:22-alpine node --experimental-sqlite /app/src/main.mjs
+ExecStop=/usr/bin/docker stop -t 15 openreel-api
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
