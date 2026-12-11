@@ -2,6 +2,7 @@ mod cpu;
 mod video_fetch;
 mod pip_window;
 mod window_state;
+mod keychain;
 
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_http::init as init_http;
@@ -78,7 +79,10 @@ pub fn run() {
             pip_window::show_pip,
             disk_free_bytes,
             app_storage_bytes,
-            cpu::process_cpu_percent
+            cpu::process_cpu_percent,
+            keychain::secret_set,
+            keychain::secret_get,
+            keychain::secret_delete
         ]);
 
     #[cfg(desktop)]

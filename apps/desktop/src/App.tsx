@@ -29,6 +29,7 @@ import HistoryPage from './pages/HistoryPage';
 import SourceManagerPage from './pages/SourceManagerPage';
 import TaskListPage from './pages/TaskListPage';
 import SettingsPage from './pages/SettingsPage';
+import AccountPage from './pages/AccountPage';
 import CollectConfigPage from './pages/CollectConfigPage';
 import CollectGuidePage from './pages/CollectGuidePage';
 import AppearanceSettingsPage from './pages/AppearanceSettingsPage';
@@ -171,6 +172,7 @@ useEffect(() => {
                       <Route path="/sources" element={<SourceManagerPage />} />
                       <Route path="/tasks" element={<TaskListPage />} />
                       <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/settings/account" element={<AccountPage />} />
                       <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                       <Route path="/settings/preferences" element={<UsagePreferencesPage />} />
                       <Route path="/settings/recommendation" element={<RecommendationSettingsPage />} />

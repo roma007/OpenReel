@@ -1,6 +1,6 @@
 {
   "name": "@openreel/tv",
-  "version": "1.0.263",
+  "version": "1.0.264",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -29,6 +29,7 @@
     "expo-image": "~57.0.1",
     "expo-intent-launcher": "~57.0.1",
     "expo-modules-core": "57.0.6",
+    "expo-secure-store": "~57.0.4",
     "expo-sqlite": "~57.0.1",
     "expo-video": "~57.0.1",
     "lucide-react-native": "^1.23.0",

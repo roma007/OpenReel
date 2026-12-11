@@ -158,6 +158,9 @@ export default function Sidebar() {
           </View>
 
           <View style={styles.section}>
+            <TouchableOpacity style={styles.menuItem} onPress={() => handleNav('Account')}>
+              <Text style={styles.menuText}>账号与会员</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={styles.menuItem} onPress={() => handleNav('UsagePreferences')}>
               <Text style={styles.menuText}>使用偏好</Text>
             </TouchableOpacity>

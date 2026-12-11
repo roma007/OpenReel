@@ -1,6 +1,6 @@
 [package]
 name = "movie-app-desktop"
-version = "1.0.263"
+version = "1.0.264"
 description = "Movie App Desktop (Tauri)"
 authors = ["movie-app"]
 edition = "2021"
@@ -30,6 +30,13 @@ objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSView", "NSAnimatio
 objc2 = "0.6"
 objc2-quartz-core = { version = "0.3", features = ["CAMediaTimingFunction"] }
 objc2-foundation = "0.3"
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"

@@ -1,6 +1,6 @@
 {
   "name": "@openreel/mobile",
-  "version": "1.0.263",
+  "version": "1.0.264",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -30,6 +30,7 @@
     "expo-intent-launcher": "~57.0.1",
     "expo-modules-core": "57.0.6",
     "expo-screen-orientation": "~57.0.1",
+    "expo-secure-store": "~57.0.4",
     "expo-sqlite": "~57.0.1",
     "expo-status-bar": "~57.0.1",
     "expo-video": "~57.0.1",

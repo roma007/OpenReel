@@ -40,6 +40,7 @@ export type RootStackParamList = {
   AiSourceImport: undefined;
   VideoManagement: undefined;
   Settings: undefined;
+  Account: undefined;
   AppearanceSettings: undefined;
   UsagePreferences: undefined;
   RecommendationSettings: undefined;

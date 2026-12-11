@@ -28,6 +28,7 @@ interface Entry {
 // 移动端「测试采集」因 TV 端无对应页面暂不加入（用户 2026-10-16 确认）。
 // desc 描述与遥控焦点为 TV 特色，保留。
 const MAIN_ENTRIES: Entry[] = [
+  { key: 'account', label: '账号与会员', route: 'Account', desc: '扫码登录、会员有效期、设备额度' },
   { key: 'usage', label: '使用偏好', route: 'UsagePreferences', desc: '播放行为与默认设置' },
   { key: 'appearance', label: '外观设置', route: 'AppearanceSettings', desc: '颜色模式、字体大小、背景图设置、透明度' },
   { key: 'sources', label: '管理视频源', route: 'SourceManager', desc: '增删改查采集源' },

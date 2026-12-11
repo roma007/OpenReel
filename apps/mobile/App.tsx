@@ -66,6 +66,7 @@ import RecommendationSettingsScreen from './src/pages/RecommendationSettingsScre
 import TaskListScreen from './src/pages/TaskListScreen';
 import HelpCenterScreen from './src/pages/HelpCenterScreen';
 import AboutScreen from './src/pages/AboutScreen';
+import AccountScreen from './src/pages/AccountScreen';
 import LicenseScreen from './src/pages/LicenseScreen';
 import UpdateScreen from './src/pages/UpdateScreen';
 import CollectGuideScreen from './src/pages/CollectGuideScreen';
@@ -117,6 +118,7 @@ function RootNavigator() {
         <Stack.Screen name="AiSourceImport" component={AiSourceImportScreen} />
         <Stack.Screen name="CollectConfig" component={CollectConfigScreen} />
         <Stack.Screen name="AppearanceSettings" component={AppearanceSettingsScreen} />
+        <Stack.Screen name="Account" component={AccountScreen} />
         <Stack.Screen name="UsagePreferences" component={UsagePreferencesScreen} />
         <Stack.Screen name="RecommendationSettings" component={RecommendationSettingsScreen} />
         <Stack.Screen name="TaskList" component={TaskListScreen} />

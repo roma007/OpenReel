@@ -14,7 +14,7 @@ const PRODUCT_URL = 'https://www.openapp.asia/products/openreel/';
 
 const PRINCIPLES: Array<{ title: string; desc: string }> = [
   { title: '片源自备', desc: '应用不内置、不分发任何内容资源。片源由使用者自行添加和管理。' },
-  { title: '数据本地', desc: '片库、观看记录、收藏全部只存在你自己的设备上，不经过任何服务器。' },
+  { title: '数据本地', desc: '默认只存在你自己的设备上；登录会员后可选同步收藏与观看进度。' },
   { title: '持续维护', desc: '功能与兼容性持续更新，问题反馈可通过官网联系我们。' },
 ];
 

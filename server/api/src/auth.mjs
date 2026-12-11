@@ -397,6 +397,7 @@ export function registerAuthRoutes({ router, q, limiter }) {
       accessToken,
       refreshToken,
       expiresIn: config.accessTtlMin * 60,
+      refreshExpiresIn: config.refreshTtlDays * 86_400,
     }));
   });
 

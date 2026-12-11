@@ -1,6 +1,6 @@
 {
   "name": "openreel-monorepo",
-  "version": "1.0.263",
+  "version": "1.0.264",
   "private": true,
   "scripts": {
     "mobile": "pnpm --filter @openreel/mobile start",

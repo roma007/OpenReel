@@ -99,7 +99,7 @@ export default function PrivacyPolicyScreen({ navigation }: Props) {
               </View>
             </View>
             <Text style={styles.para}>
-              更新日期：2026-10-27
+              更新日期：2026-12-11
             </Text>
             <Text style={styles.para}>
               OpenReel（以下简称"本应用"）是一款本地优先的影视聚合播放客户端。我们高度重视您的隐私，秉持最小化原则，仅在必要范围内处理数据。
@@ -109,17 +109,16 @@ export default function PrivacyPolicyScreen({ navigation }: Props) {
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>1. 我们收集哪些信息</Text>
             <Text style={styles.listItem}>• 设备信息：仅用于应用正常运行所需的必要信息，不会主动上传。</Text>
-            <Text style={styles.listItem}>• 本地数据：片库、收藏、观看记录、搜索历史等全部存储在您的设备本地。</Text>
+            <Text style={styles.listItem}>• 本地数据：片库、收藏、观看记录、搜索历史等默认全部存储在您的设备本地。</Text>
             <Text style={styles.listItem}>• 配置信息：片源配置等仅保存在本地数据库中。</Text>
-            <Text style={styles.para}>
-              本应用不要求注册、登录，不收集姓名、手机号、邮箱等个人身份信息。
-            </Text>
+            <Text style={styles.listItem}>• 账号信息（可选）：仅在您主动注册会员账号时，我们才会保存您的邮箱与密码的加盐散列，用于登录与找回密码；不收集姓名、手机号等信息。</Text>
           </View>
 
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>2. 数据使用与存储</Text>
-            <Text style={styles.listItem}>• 数据本地存储：所有业务数据均仅存在于您的设备上。</Text>
-            <Text style={styles.listItem}>• 不上传服务器：本应用无自有内容分发服务器，不会将您的片库、观看记录上传至第三方服务器。</Text>
+            <Text style={styles.listItem}>• 默认本地存储：未登录时，所有业务数据仅存在于您的设备上。</Text>
+            <Text style={styles.listItem}>• 可选云同步：登录并开通会员后，收藏、观看进度、隐藏分类与设置项会通过 HTTPS 同步到我们的服务器（openreel.openapp.asia），用于多设备恢复；片库本体（视频源、媒体条目、缓存文件）不会上传。</Text>
+            <Text style={styles.listItem}>• 停止同步：退出登录即停止同步；注销账号会删除云端账号与全部同步数据，本地数据不受影响。</Text>
             <Text style={styles.listItem}>• 片源自备：应用不内置、不分发任何内容资源，片源由您自行添加。</Text>
           </View>
 
@@ -139,6 +138,7 @@ export default function PrivacyPolicyScreen({ navigation }: Props) {
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>5. 您的权利</Text>
             <Text style={styles.listItem}>• 数据控制：您可随时清空本地数据、删除片源或卸载应用。</Text>
+            <Text style={styles.listItem}>• 云端数据：登录用户可在「账号与会员 → 注销账号」中删除云端账号与全部同步数据（不可恢复）。</Text>
             <Text style={styles.listItem}>• 自主决定：您可自主选择是否添加片源、是否使用相关功能。</Text>
           </View>
 

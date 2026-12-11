@@ -57,7 +57,7 @@ export function PrivacyPolicyConsentModal({ visible, onAgreed, onViewPolicy }: P
           感谢您使用 OpenReel。为了更好地保护您的隐私，请您在使用前阅读并同意《隐私政策》。
         </Text>
         <Text style={[styles.content, { color: colors.textSecondary, fontSize: scale(18), lineHeight: scale(26), marginTop: tv(10) }]}>
-          本应用为本地优先工具，不要求注册登录，片库、观看记录等数据仅存储在您的设备本地。
+          本应用为本地优先工具，默认不要求注册登录，片库、观看记录等数据仅存储在您的设备本地。账号与云同步为可选功能，仅在您主动登录并开通后才会同步行为数据。
         </Text>
 
         <View style={styles.linkWrap}>

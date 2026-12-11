@@ -36,6 +36,7 @@ import MobileSyncScreen from './src/pages/MobileSyncScreen';
 import AiSourceImportScreen from './src/pages/AiSourceImportScreen';
 import VideoManagementScreen from './src/pages/VideoManagementScreen';
 import SettingsScreen from './src/pages/SettingsScreen';
+import { AccountScreen } from './src/pages/AccountScreen';
 import AppearanceSettingsScreen from './src/pages/AppearanceSettingsScreen';
 import UsagePreferencesScreen from './src/pages/UsagePreferencesScreen';
 import RecommendationSettingsScreen from './src/pages/RecommendationSettingsScreen';
@@ -81,6 +82,7 @@ function RootNavigator() {
         <Stack.Screen name="AiSourceImport" component={AiSourceImportScreen} />
         <Stack.Screen name="VideoManagement" component={VideoManagementScreen} />
         <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen name="Account" component={AccountScreen} />
         <Stack.Screen name="AppearanceSettings" component={AppearanceSettingsScreen} />
         <Stack.Screen name="UsagePreferences" component={UsagePreferencesScreen} />
         <Stack.Screen name="RecommendationSettings" component={RecommendationSettingsScreen} />

@@ -1,6 +1,6 @@
 {
   "name": "@openreel/desktop",
-  "version": "1.0.263",
+  "version": "1.0.264",
   "private": true,
   "type": "module",
   "scripts": {

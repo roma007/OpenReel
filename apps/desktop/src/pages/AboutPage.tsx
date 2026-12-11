@@ -23,7 +23,7 @@ const principles = [
   {
     icon: Scale,
     title: '数据本地',
-    desc: '片库、观看记录、收藏全部只存在你自己的设备上，不经过任何服务器。',
+    desc: '默认只存在你自己的设备上；登录会员后可选同步收藏与观看进度。',
   },
   {
     icon: RefreshCw,

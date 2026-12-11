@@ -110,3 +110,15 @@ export {
 export { createAppStore, getCurrentStoreApiVersion, getStoreApiVersion, type AppState, type AppStore } from './store/createStore';
 export { getSplashStore, type SplashPhase } from './stores/splashStore';
 export { getUpdateBadgeStore, type UpdateBadgeState } from './stores/updateBadgeStore';
+
+// 账号 / 会员 / 云同步客户端
+export * from './cloud/types';
+export { AccountClient, defaultCloudFetch, type AccountClientOptions } from './cloud/accountClient';
+export { SessionStore, DeviceIdentity } from './cloud/session';
+export {
+  getAccountClient,
+  getAccountStore,
+  setAccountClient,
+  type AccountPhase,
+  type AccountState,
+} from './cloud/accountStore';

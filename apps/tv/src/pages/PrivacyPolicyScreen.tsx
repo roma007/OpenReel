@@ -35,10 +35,10 @@ export function PrivacyPolicyScreen() {
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>OpenReel 隐私政策</Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>
-            本政策适用于 OpenReel Android/iOS/桌面端应用。更新日期：2026-10-27
+            本政策适用于 OpenReel Android/iOS/桌面端应用。更新日期：2026-12-11
           </Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>
-            OpenReel 是一款本地优先的影视聚合播放客户端。所有业务数据仅存储在您的设备本地，不要求注册登录。
+            OpenReel 是一款本地优先的影视聚合播放客户端。默认情况下所有业务数据仅存储在您的设备本地，不要求注册登录；账号与云同步是可选的。
           </Text>
         </View>
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
@@ -46,11 +46,13 @@ export function PrivacyPolicyScreen() {
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 设备信息：仅用于应用正常运行，不会主动上传。</Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 本地数据：片库、收藏、观看记录、搜索历史全部存储在您的设备本地。</Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 配置信息：片源配置等仅保存在本地数据库中。</Text>
+          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 账号信息（可选）：仅当您主动注册会员账号时才会保存邮箱与密码的加盐散列，用于登录与找回密码。</Text>
         </View>
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>2. 数据使用与存储</Text>
-          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 数据本地存储：所有业务数据均仅存在于您的设备上。</Text>
-          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 不上传服务器：本应用无自有内容分发服务器。</Text>
+          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 默认本地存储：未登录时，所有业务数据仅存在于您的设备上。</Text>
+          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 可选云同步：登录并开通会员后，收藏、观看进度、隐藏分类与设置项会通过 HTTPS 同步到 openreel.openapp.asia，用于多设备恢复；片库本体不会上传。</Text>
+          <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 停止同步：退出登录即停止同步；注销账号会删除云端账号与全部同步数据。</Text>
           <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(17) }]}>• 片源自备：应用不内置、不分发任何内容资源。</Text>
         </View>
         <View style={[styles.card, { backgroundColor: hexToRgba(colors.surface, cardOpacity / 100), borderColor: colors.border }]}>
