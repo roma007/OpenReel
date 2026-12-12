@@ -106,6 +106,22 @@ jobs:
           echo "可用签名身份："
           security find-identity -v -p codesigning build.keychain
 
+      - name: Prepare notarization API key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          # Developer ID 证书签名后 tauri 必定走公证，缺凭据会 401 直接失败，这里提前给出可读错误。
+          if [ -z "${APPLE_API_KEY_P8:-}" ]; then
+            echo "::error::缺少 APPLE_API_KEY_P8（App Store Connect API 私钥），无法公证 macOS 包"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/apple"
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/apple/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/apple/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/apple/AuthKey.p8" >> "$GITHUB_ENV"
+
       - name: Build Tauri app
         run: pnpm --filter @openreel/desktop tauri build --target ${{ matrix.target }}
         env:
@@ -113,10 +129,10 @@ jobs:
           # 未配置 secrets 时变量为空，tauri 会跳过 .sig 生成，不影响普通产物。
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS：Developer ID 签名 + 公证（未配置时为空，tauri 走未签名构建）
+          # macOS：Developer ID 签名 + 公证（App Store Connect API Key 方式，凭据在 secrets 里）
           APPLE_SIGNING_IDENTITY: "${{ runner.os == 'macOS' && 'Developer ID Application: meng feng (R2TCRBA6NZ)' || '' }}"
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Verify macOS signature and notarization
@@ -134,7 +150,7 @@ jobs:
           if spctl -a -vv "$APP_PATH" 2>&1; then
             echo "Gatekeeper 校验通过（已公证并 staple）"
           else
-            echo "::warning::Gatekeeper 未通过：请确认 APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID 已配置"
+            echo "::warning::Gatekeeper 未通过：请确认签名证书与 APPLE_API_KEY / APPLE_API_ISSUER 已配置"
           fi
           xcrun stapler validate "$APP_PATH" || echo "::warning::未装订公证票据"
 

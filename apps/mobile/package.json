@@ -1,6 +1,6 @@
 {
   "name": "@openreel/mobile",
-  "version": "1.0.267",
+  "version": "1.0.268",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
