@@ -83,6 +83,29 @@ jobs:
           done
           exit 1
 
+      - name: Import Apple signing certificate
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: keychain-${{ github.run_id }}-${{ strategy.job-index }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "::warning::未配置 APPLE_CERTIFICATE，本次 macOS 构建将不签名、不公证（会出现 Gatekeeper 拦截与钥匙串重复授权）"
+            exit 0
+          fi
+          echo "$APPLE_CERTIFICATE" | base64 --decode > /tmp/apple-signing.p12
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security import /tmp/apple-signing.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain >/dev/null
+          security list-keychains -d user -s build.keychain $(security list-keychains -d user | tr -d '"')
+          rm -f /tmp/apple-signing.p12
+          echo "可用签名身份："
+          security find-identity -v -p codesigning build.keychain
+
       - name: Build Tauri app
         run: pnpm --filter @openreel/desktop tauri build --target ${{ matrix.target }}
         env:
@@ -90,6 +113,30 @@ jobs:
           # 未配置 secrets 时变量为空，tauri 会跳过 .sig 生成，不影响普通产物。
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # macOS：Developer ID 签名 + 公证（未配置时为空，tauri 走未签名构建）
+          APPLE_SIGNING_IDENTITY: "${{ runner.os == 'macOS' && 'Developer ID Application: meng feng (R2TCRBA6NZ)' || '' }}"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle" -maxdepth 3 -name "*.app" -type d | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::warning::未找到 .app，跳过签名验证"
+            exit 0
+          fi
+          echo "验证对象：$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=4 "$APP_PATH" 2>&1 | grep -E "Authority|TeamIdentifier|Identifier|Signature"
+          if spctl -a -vv "$APP_PATH" 2>&1; then
+            echo "Gatekeeper 校验通过（已公证并 staple）"
+          else
+            echo "::warning::Gatekeeper 未通过：请确认 APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID 已配置"
+          fi
+          xcrun stapler validate "$APP_PATH" || echo "::warning::未装订公证票据"
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

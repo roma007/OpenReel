@@ -37,18 +37,19 @@ export class SyncService {
   private timerPaused = false;
 
   constructor(options: SyncServiceOptions) {
+    let cachedFingerprint: string | null = null;
     this.account = options.account;
     this.pollIntervalMs = options.pollIntervalMs ?? 60_000;
     this.log = options.log ?? ((m) => console.log(`[Sync] ${m}`));
     this.engine = new SyncEngine({
       db: options.db,
       request: (path, init) => this.account.authedRequest(path, init),
+      // 设备指纹进程内只取一次：每次同步（含 60 秒轮询）都读钥匙串会让 macOS
+      // 在未获永久授权时反复弹窗；DeviceIdentity 内部也有缓存，这里再兜一层。
       getDeviceFingerprint: async () => {
-        const t0 = Date.now();
-        const info = await this.account.deviceInfo();
-        const cost = Date.now() - t0;
-        if (cost > 1000) this.log(`设备指纹读取耗时 ${cost}ms`);
-        return info.fingerprint;
+        if (cachedFingerprint) return cachedFingerprint;
+        cachedFingerprint = (await this.account.deviceInfo()).fingerprint;
+        return cachedFingerprint;
       },
       log: options.log,
     });

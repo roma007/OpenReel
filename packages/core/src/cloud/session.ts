@@ -76,6 +76,10 @@ function randomId(): string {
  * 因此**必须稳定**：卸载重装后会变（系统行为），但正常升级不会变。
  */
 export class DeviceIdentity {
+  /** 进程内缓存：设备标识是稳定随机串，读一次就够。
+   *  没有缓存时，同步每 60 秒轮询都会读一次钥匙串，macOS 未获永久授权时会被反复弹窗。 */
+  private cached: DeviceInfo | null = null;
+
   constructor(
     private secure: SecureStoreAdapter,
     private platform: DevicePlatform,
@@ -83,18 +87,21 @@ export class DeviceIdentity {
   ) {}
 
   async get(): Promise<DeviceInfo> {
+    if (this.cached) return this.cached;
     try {
       const raw = await this.secure.get(DEVICE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as DeviceInfo;
         if (parsed?.fingerprint) {
-          return { ...parsed, platform: this.platform, name: parsed.name || this.name };
+          this.cached = { ...parsed, platform: this.platform, name: parsed.name || this.name };
+          return this.cached;
         }
       }
     } catch (err) {
       console.warn('[cloud] 读取设备标识失败:', (err as Error)?.message);
     }
     const device: DeviceInfo = { fingerprint: randomId(), platform: this.platform, name: this.name };
+    this.cached = device;
     try {
       await this.secure.set(DEVICE_KEY, JSON.stringify(device));
     } catch (err) {
@@ -107,6 +114,7 @@ export class DeviceIdentity {
   /** 允许改设备显示名（例如电视里选「客厅电视」），不影响 fingerprint。 */
   async rename(name: string): Promise<void> {
     const current = await this.get();
+    this.cached = { ...current, name };
     try {
       await this.secure.set(DEVICE_KEY, JSON.stringify({ ...current, name }));
     } catch (err) {
