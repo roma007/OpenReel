@@ -7,7 +7,7 @@ import {
   hexToRgba,
 } from '@openreel/expo-ui';
 import { Crown, LogOut, Monitor, QrCode, UserRound } from 'lucide-react-native';
-import { getAccountStore, type DeviceCodeChallenge } from '@openreel/core';
+import { getAccountStore, getSyncStore, peekSyncService, type DeviceCodeChallenge } from '@openreel/core';
 
 import { TVPageHeader } from '../components/TVPageHeader';
 import { TVFocusable } from '../focus/TVFocusable';
@@ -54,6 +54,26 @@ export function AccountScreen() {
   const bootstrap = useAccount((s) => s.bootstrap);
   const logout = useAccount((s) => s.logout);
   const clearError = useAccount((s) => s.clearError);
+
+  // P4 云同步状态（只读展示 + 立即同步）
+  const syncStore = getSyncStore();
+  const syncEnabled = syncStore((s) => s.enabled);
+  const syncRunning = syncStore((s) => s.running);
+  const syncPending = syncStore((s) => s.pending);
+  const syncLastAt = syncStore((s) => s.lastSyncAt);
+  const syncBaseline = syncStore((s) => s.baseline);
+  const syncBlocked = syncStore((s) => s.blocked);
+  const syncStatusText = syncBlocked === 'membership'
+    ? '会员已到期，同步已暂停（本地数据不受影响）'
+    : syncBlocked === 'auth'
+      ? '设备已被移出或登录已过期，请重新登录'
+      : syncBaseline === 'needed'
+        ? '等待选择初始化方向（请在手机或桌面端完成）'
+        : !syncEnabled
+          ? '未开启'
+          : syncPending > 0
+            ? `已开启 · 有 ${syncPending} 项待上传`
+            : `已开启 · 上次同步 ${syncLastAt ? formatTime(new Date(syncLastAt).toISOString()) : '尚未同步'}`;
 
   const [challenge, setChallenge] = useState<DeviceCodeChallenge | null>(null);
   const [remaining, setRemaining] = useState(0);
@@ -144,6 +164,10 @@ export function AccountScreen() {
   }, [bootstrap, clearError, resetCode, stopTimers]);
 
   const handleLogout = useCallback(async () => {
+    // 先把未推送的本地改动送上去，再退出（网络失败不阻塞退出）
+    try {
+      await peekSyncService()?.flushBeforeLogout();
+    } catch {}
     await logout();
     resetCode();
     setLogoutOpen(false);
@@ -340,6 +364,27 @@ export function AccountScreen() {
                     : '当前账号未开通云同步：请在手机端「账号与会员」兑换激活码。'}
                 </Text>
               )}
+            </View>
+
+            <View style={[styles.card, { backgroundColor: cardBg, borderColor: colors.border }]}>
+              <View style={styles.cardHead}>
+                <Monitor size={tv(22)} color={colors.mutedForeground} />
+                <Text style={[styles.cardTitle, { color: colors.foreground, fontSize: scale(20) }]}>
+                  云同步
+                </Text>
+              </View>
+              <Text style={[styles.para, { color: colors.textSecondary, fontSize: scale(16) }]}>
+                只同步收藏、观看进度、线路进度、不喜欢与隐藏分类；片库本体始终只在本机。
+              </Text>
+              <Text style={{ color: colors.foreground, fontSize: scale(16), marginTop: tv(12) }}>
+                同步状态：{syncStatusText}
+              </Text>
+              <View style={styles.buttonRow}>
+                {actionButton('account-sync-now', syncRunning ? '同步中…' : '立即同步', () => {
+                  const svc = peekSyncService();
+                  if (svc) void svc.syncNow();
+                }, !syncEnabled || syncRunning)}
+              </View>
             </View>
 
             <View style={[styles.card, { backgroundColor: cardBg, borderColor: colors.border }]}>

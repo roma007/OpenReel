@@ -25,6 +25,19 @@ export interface SyncMeta {
   poster?: string;
 }
 
+/** 云端有、本机未采集的影片（收藏或进度），供历史/收藏页展示「去采集」。 */
+export interface CloudStubItem {
+  mediaKey: string;
+  title: string | null;
+  year: number | null;
+  type: string | null;
+  posterUrl: string | null;
+  kind: SyncKind;
+  progress: number;
+  duration: number;
+  updatedAt: string | null;
+}
+
 /** 参与同步的五种行为数据（设置项在 P3b 接入，届时加 'settings'）。 */
 export type SyncKind = 'favorite' | 'history' | 'line_progress' | 'dislike' | 'hidden_genre';
 
@@ -107,52 +120,66 @@ export class SyncEngine {
    * 并发调用会复用同一个 Promise，避免两个请求同时改 cursor。
    */
   async syncNow(options: { force?: boolean } = {}): Promise<SyncResult> {
-    if (this.inFlight) return this.inFlight;
-    this.inFlight = this.runSync(options).finally(() => {
-      this.inFlight = null;
+    return this.runGuarded(async (fingerprint, result) => {
+      result.stubbed = await this.flushStubs();
+      result.pulled = await this.pullAll(fingerprint);
+      result.pushed = await this.pushAll(fingerprint);
     });
-    return this.inFlight;
   }
 
-  private async runSync(options: { force?: boolean }): Promise<SyncResult> {
-    const result: SyncResult = { pulled: 0, pushed: 0, stubbed: 0 };
-    try {
-      const fingerprint = await this.getFingerprint();
-      if (!fingerprint) return result;
+  /** 只拉取（前台轮询用：无变更时响应 < 1KB）。 */
+  async pullNow(): Promise<SyncResult> {
+    return this.runGuarded(async (fingerprint, result) => {
+      result.stubbed = await this.flushStubs();
+      result.pulled = await this.pullAll(fingerprint);
+    });
+  }
 
-      const stubbed = await this.flushStubs();
-      result.stubbed = stubbed;
+  /** 只推送（退到后台 / 播放暂停 / 切集时用）。 */
+  async pushNow(): Promise<SyncResult> {
+    return this.runGuarded(async (fingerprint, result) => {
+      result.pushed = await this.pushAll(fingerprint);
+    });
+  }
 
-      const pulled = await this.pullAll(fingerprint);
-      result.pulled = pulled;
-
-      const pushed = await this.pushAll(fingerprint);
-      result.pushed = pushed;
-
-      await this.setCursor({ last_error: null });
-      return result;
-    } catch (err) {
-      if (err instanceof CloudAuthRequiredError) {
-        result.blocked = 'auth';
+  private async runGuarded(
+    body: (fingerprint: string, result: SyncResult) => Promise<void>
+  ): Promise<SyncResult> {
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = (async () => {
+      const result: SyncResult = { pulled: 0, pushed: 0, stubbed: 0 };
+      try {
+        const fingerprint = await this.getFingerprint();
+        if (!fingerprint) return result;
+        await body(fingerprint, result);
+        await this.setCursor({ last_error: null });
         return result;
-      }
-      if (err instanceof CloudApiError && err.status === 402) {
-        result.blocked = 'membership';
-        await this.setCursor({ last_error: '会员已到期，同步暂停' });
+      } catch (err) {
+        if (err instanceof CloudAuthRequiredError) {
+          result.blocked = 'auth';
+          return result;
+        }
+        if (err instanceof CloudApiError && err.status === 402) {
+          result.blocked = 'membership';
+          await this.setCursor({ last_error: '会员已到期，同步暂停' });
+          return result;
+        }
+        if (err instanceof CloudApiError && err.status === 403) {
+          // 设备被踢出：需要用户重新登录，不在本地重试
+          result.blocked = 'auth';
+          await this.setCursor({ last_error: '设备已被移出，请重新登录' });
+          return result;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        result.error = message;
+        await this.setCursor({ last_error: message });
+        this.log(`同步失败：${message}`);
         return result;
+      } finally {
+        this.inFlight = null;
       }
-      if (err instanceof CloudApiError && err.status === 403) {
-        // 设备被踢出：需要用户重新登录，不在本地重试
-        result.blocked = 'auth';
-        await this.setCursor({ last_error: '设备已被移出，请重新登录' });
-        return result;
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      result.error = message;
-      await this.setCursor({ last_error: message });
-      this.log(`同步失败：${message}`);
-      return result;
-    }
+    })();
+    return this.inFlight;
   }
 
   // ---------------------------------------------------------------------------
@@ -167,12 +194,23 @@ export class SyncEngine {
         `/sync/pull?since=${cursor.last_pull_rev}&limit=${this.batchSize}&fingerprint=${encodeURIComponent(fingerprint)}`
       );
       const changes: RemoteChange[] = Array.isArray(res?.changes) ? res.changes : [];
+      if (changes.length) {
+        this.log(`拉取 since=${cursor.last_pull_rev} 返回 ${changes.length} 条 hasMore=${Boolean(res?.hasMore)}`);
+      }
       if (!changes.length) {
         break;
       }
+      // 逐条应用。注意：不能整批包进 withTransactionAsync —— 移动端该方法为
+      // withExclusiveTransactionAsync（独占连接），而 provider 的 select/execute 走外层连接，
+      // 两者互相等待会死锁（2026-12-12 实测：包事务后 pull 完全停住）。
       for (const change of changes) {
-        const ok = await this.applyRemote(change);
-        if (ok) applied += 1;
+        try {
+          const ok = await this.applyRemote(change);
+          if (ok) applied += 1;
+        } catch (err) {
+          this.log(`应用失败 rev=${change.rev} kind=${change.kind} key=${change.key}：${(err as Error)?.message || err}`);
+          throw err;
+        }
       }
       const nextSince = Number(res?.nextSince) || cursor.last_pull_rev;
       await this.setCursor({ last_pull_rev: nextSince, last_pull_at: sqliteNow(this.nowIso()) });
@@ -661,13 +699,46 @@ export class SyncEngine {
     return flushed;
   }
 
+  /** 本机是否已有可同步的行为数据（首次登录弹窗判断用）。 */
+  async hasLocalData(): Promise<boolean> {
+    const row = await this.db.selectOne<{ c: number }>(
+      `SELECT (SELECT COUNT(*) FROM favorite) + (SELECT COUNT(*) FROM watch_history)
+            + (SELECT COUNT(*) FROM dislike) + (SELECT COUNT(*) FROM hidden_genre) AS c`
+    );
+    return (row?.c ?? 0) > 0;
+  }
+
+  /** 标记「首次初始化」已处理，之后不再弹选择框。 */
+  async markBaselineDone(): Promise<void> {
+    await this.setCursor({ full_push_done: 1 });
+  }
+
   /** 当前挂起的云端进度（P4 用于「继续观看」展示未收录影片）。 */
-  async listStubs(): Promise<Array<{ mediaKey: string; title: string | null; year: number | null; type: string | null; posterUrl: string | null }>> {
+  async listStubs(): Promise<CloudStubItem[]> {
     const rows = await this.db.select<any>(
-      `SELECT media_key AS mediaKey, title, year, type, poster_url AS posterUrl
+      `SELECT media_key AS mediaKey, title, year, type, poster_url AS posterUrl,
+              pending_payload AS pendingPayload, updated_at AS updatedAt
          FROM cloud_stub ORDER BY updated_at DESC`
     );
-    return rows;
+    return rows.map((r) => {
+      let payload: any = null;
+      try {
+        payload = r.pendingPayload ? JSON.parse(r.pendingPayload) : null;
+      } catch {
+        payload = null;
+      }
+      return {
+        mediaKey: r.mediaKey,
+        title: r.title,
+        year: r.year,
+        type: r.type,
+        posterUrl: r.posterUrl,
+        kind: payload?.__kind || 'history',
+        progress: Number(payload?.progress) || 0,
+        duration: Number(payload?.duration) || 0,
+        updatedAt: r.updatedAt,
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------

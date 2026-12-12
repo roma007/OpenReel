@@ -18,7 +18,7 @@ import {
   DefaultMenuCheckbox,
 } from '@vidstack/react/player/layouts/default';
 import HLS from 'hls.js';
-import type { PlaySource } from '@openreel/core';
+import { peekSyncService, type PlaySource } from '@openreel/core';
 import { TauriLoader } from './TauriLoader';
 import { prefetchManager } from './PrefetchManager';
 import { SegmentProgress } from './SegmentProgress';
@@ -471,6 +471,12 @@ export function VideoPlayer({
     const onPause = () => {
       try {
         mediaSession.playbackState = 'paused';
+      } catch {
+        /* noop */
+      }
+      // P4 云同步：暂停时把最新进度推上去（service 内部 5 秒节流，未登录直接返回）
+      try {
+        void peekSyncService()?.onPlaybackPause();
       } catch {
         /* noop */
       }

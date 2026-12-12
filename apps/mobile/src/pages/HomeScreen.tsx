@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Modal, Pressable, Switch, Animated, Easing } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { getSyncStore, peekSyncService, type CloudStubItem } from '@openreel/core';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAppStore, getProvider } from '../useAppStore';
 import { usePrivacyConsentStore } from '../stores/privacyStore';
@@ -247,6 +248,8 @@ export default function HomeScreen() {
 
   const [favMediaList, setFavMediaList] = useState<Media[]>([]);
   const [historyMediaList, setHistoryMediaList] = useState<Media[]>([]);
+  const [cloudStubs, setCloudStubs] = useState<CloudStubItem[]>([]);
+  const lastSyncAt = getSyncStore()((st) => st.lastSyncAt);
   const [episodeMap, setEpisodeMap] = useState<Record<string, Episode>>({});
   const [watchedHistoryMap, setWatchedHistoryMap] = useState<Record<string, WatchHistory[]>>({});
   const [episodeTotalMap, setEpisodeTotalMap] = useState<Record<string, number>>({});
@@ -403,6 +406,20 @@ export default function HomeScreen() {
     });
     return () => { cancelled = true; };
   }, [watchHistory, provider]);
+
+  // 云同步：本机未采集的云端记录（提示去搜索采集，不伪造本地条目）
+  useEffect(() => {
+    let alive = true;
+    peekSyncService()
+      ?.listStubs()
+      .then((items) => {
+        if (alive) setCloudStubs(items);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [lastSyncAt]);
 
   useEffect(() => {
     const tvList = historyMediaList.filter((m) => m.type === 'TV' || m.type === 'VARIETY');
@@ -614,6 +631,7 @@ export default function HomeScreen() {
       {watchHistory.length === 0 ? (
         <Text style={styles.emptyCardText}>暂无观看历史</Text>
       ) : (
+        <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {historyMediaList.map(m => (
             <MediaCard
@@ -627,6 +645,21 @@ export default function HomeScreen() {
             />
           ))}
         </ScrollView>
+        {cloudStubs.filter((i) => i.kind !== 'favorite').length > 0 && (
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() =>
+              navigation.navigate('Search', {
+                keyword: cloudStubs.find((i) => i.kind !== 'favorite')?.title || '',
+              })
+            }
+          >
+            <Text style={styles.cloudStubHint}>
+              云端还有 {cloudStubs.filter((i) => i.kind !== 'favorite').length} 条未采集的观看记录 · 去搜索
+            </Text>
+          </TouchableOpacity>
+        )}
+        </>
       )}
     </View>
   );
@@ -642,6 +675,7 @@ export default function HomeScreen() {
       {favMediaList.length === 0 ? (
         <Text style={styles.emptyCardText}>暂无收藏</Text>
       ) : (
+        <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {favMediaList.map(m => (
               <MediaCard
@@ -652,6 +686,21 @@ export default function HomeScreen() {
               />
           ))}
         </ScrollView>
+        {cloudStubs.filter((i) => i.kind === 'favorite').length > 0 && (
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() =>
+              navigation.navigate('Search', {
+                keyword: cloudStubs.find((i) => i.kind === 'favorite')?.title || '',
+              })
+            }
+          >
+            <Text style={styles.cloudStubHint}>
+              云端还有 {cloudStubs.filter((i) => i.kind === 'favorite').length} 条未采集的收藏 · 去搜索
+            </Text>
+          </TouchableOpacity>
+        )}
+        </>
       )}
     </View>
   );
@@ -723,6 +772,11 @@ export default function HomeScreen() {
       color: colors.mutedForeground,
       textAlign: 'center',
       paddingVertical: 16,
+    },
+    cloudStubHint: {
+      fontSize: s(12),
+      color: colors.textSecondary,
+      paddingTop: 10,
     },
     quickSearchRow: {
       flexDirection: 'row',

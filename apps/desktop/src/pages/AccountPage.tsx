@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useConfirm } from '@/components/ConfirmProvider';
 import { getAccountStore } from '@openreel/core';
+import { SyncStatusCard, flushSyncBeforeLogout } from '@/components/SyncStatusCard';
 import '../cloud';
 
 const useAccount = getAccountStore();
@@ -198,13 +199,18 @@ export default function AccountPage() {
     }
   };
 
-  const handleLogout = async () => {    const ok = await confirm({
+  const handleLogout = async () => {
+    const ok = await confirm({
       title: '退出登录？',
       description: '本机将停止同步；已同步的数据仍保留在云端，重新登录即可恢复。',
       confirmText: '退出',
       cancelText: '取消',
     });
-    if (ok) await logout();
+    if (ok) {
+      // 先把未推送的本地改动送上去，再退出（网络失败不阻塞退出）
+      await flushSyncBeforeLogout();
+      await logout();
+    }
   };
 
   const handleDelete = async () => {
@@ -384,6 +390,8 @@ export default function AccountPage() {
               </p>
             )}
           </Card>
+
+          <SyncStatusCard />
 
           {/* 兑换激活码 */}
           <Card className="p-6 mb-6">

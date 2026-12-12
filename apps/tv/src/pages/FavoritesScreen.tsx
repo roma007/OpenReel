@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { Favorite, Media } from '@openreel/core';
+import { getSyncStore, peekSyncService, type CloudStubItem, type Favorite, type Media } from '@openreel/core';
 import { useThemeColors, useScaledFontSize } from '@openreel/expo-ui';
 
 import { useAppStore, getProvider } from '../useAppStore';
@@ -23,7 +23,9 @@ export function FavoritesScreen() {
 
   const loadFavorites = useAppStore((s) => s.loadFavorites);
   const [items, setItems] = useState<Media[]>([]);
+  const [cloudStubs, setCloudStubs] = useState<CloudStubItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const lastSyncAt = getSyncStore()((st) => st.lastSyncAt);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,6 +42,20 @@ export function FavoritesScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 云同步：云端收藏但本机未采集（只提示，不伪造本地条目）
+  useEffect(() => {
+    let alive = true;
+    peekSyncService()
+      ?.listStubs()
+      .then((list) => {
+        if (alive) setCloudStubs(list.filter((i) => i.kind === 'favorite'));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [lastSyncAt]);
 
   useEffect(() => {
     if (loading) return;
@@ -87,6 +103,13 @@ export function FavoritesScreen() {
             )}
           />
         )}
+        {cloudStubs.length > 0 ? (
+          <Text style={[styles.status, { color: colors.mutedForeground, fontSize: scale(15), marginTop: tv(12) }]}>
+            云端还有 {cloudStubs.length} 条未采集的收藏：
+            {cloudStubs.slice(0, 3).map((i) => i.title || '未知影片').join('、')}
+            {cloudStubs.length > 3 ? ' 等' : ''}（在手机或桌面端搜索采集后会自动恢复收藏）
+          </Text>
+        ) : null}
       </ScrollView>
     </View>
   );

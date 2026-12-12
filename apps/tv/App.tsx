@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { AppState, useColorScheme } from 'react-native';
 import { NavigationContainer, DarkTheme, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
@@ -8,6 +8,7 @@ import { MigrationDiskError, type MigrationProgress } from '@openreel/expo-db';
 import { useThemeStore } from '@openreel/expo-ui';
 
 import { initApp } from './src/init';
+import { initSyncService, getTvSyncService } from './src/sync';
 import { writePrefetchConcurrency } from './src/services/cache';
 import { TVStartupOverlay } from './src/components/TVStartupOverlay';
 import { TVFocusBridge } from './src/focus/TVFocusBridge';
@@ -15,6 +16,7 @@ import CollectProgressDialog from './src/components/CollectProgressDialog';
 import { TVToast, showTVToast } from './src/components/TVToast';
 import { TVExitConfirm } from './src/components/TVExitConfirm';
 import { PrivacyPolicyConsentModal } from './src/components/PrivacyPolicyConsentModal';
+import { SyncBaselineModal } from './src/components/SyncBaselineModal';
 import { hasAgreedPrivacy } from './src/utils/privacyConsent';
 import BlurredBackground from './src/components/BlurredBackground';
 import { useBackgroundImageStore } from './src/stores/backgroundImageStore';
@@ -135,6 +137,12 @@ export default function App() {
         // TV 端分片预读并发降为 4（盒子网络/存储弱于手机），写入原生读取的文件桥
         await writePrefetchConcurrency();
         setReady(true);
+        // P4 云同步：已登录且会员有效时才发请求；未登录完全静默
+        try {
+          void initSyncService().start();
+        } catch (err) {
+          console.warn('[Sync] 启动同步失败:', (err as Error)?.message || err);
+        }
       })
       .catch((err) => {
         console.error('TV 初始化失败:', err);
@@ -145,6 +153,7 @@ export default function App() {
         setReady(true);
       });
 
+    // P4 云同步监听在下方独立 effect 中注册（本 effect 只跑一次、无清理函数）
     // 冷启动自动检查更新（TV 端；失败静默，不阻塞启动）
     const currentVersion = Constants.expoConfig?.version ?? '';
     fetchLatestRelease()
@@ -158,6 +167,23 @@ export default function App() {
         // 静默忽略：网络异常/无 Release 不打扰用户
       });
   }, []);
+
+  // P4 云同步：TV 回到前台拉取+推送，进入后台只推送并暂停轮询
+  useEffect(() => {
+    if (!ready) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      const sync = getTvSyncService();
+      if (!sync) return;
+      if (state === 'active') {
+        sync.setTimerPaused(false);
+        void sync.onForeground(true);
+      } else {
+        sync.setTimerPaused(true);
+        void sync.onBackground();
+      }
+    });
+    return () => sub.remove();
+  }, [ready]);
 
   const navTheme = themeName === 'dark' ? DarkTheme : DefaultTheme;
 
@@ -189,6 +215,7 @@ export default function App() {
             onViewPolicy={() => setViewingPrivacyPolicy(true)}
           />
         )}
+        {ready && !diskBlocked && privacyAgreed && <SyncBaselineModal />}
         {/* <ResourceOverlay routeRef={routeRef} /> */}
       </BlurredBackground>
     </SafeAreaProvider>

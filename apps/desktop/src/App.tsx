@@ -42,7 +42,9 @@ import HelpCenterPage from './pages/HelpCenterPage';
 import AboutPage from './pages/AboutPage';
 import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
 import { PrivacyPolicyConsentModal } from './components/PrivacyPolicyConsentModal';
+import { SyncBaselineModal } from './components/SyncBaselineModal';
 import { hasAgreedPrivacy } from './utils/privacyConsent';
+import { initSyncService, getDesktopSyncService } from './sync';
 import LicensePage from './pages/LicensePage';
 import DbToolPage from './pages/DbToolPage';
 import UpdatePage from './pages/UpdatePage';
@@ -83,6 +85,37 @@ useEffect(() => {
   const [viewingPrivacyPolicy, setViewingPrivacyPolicy] = useState(false);
   const [diskBlocked, setDiskBlocked] = useState<MigrationDiskError | null>(null);
 
+  // P4 云同步：窗口可见性 / 前后台切换时拉取与推送。未登录时 service 内部直接返回。
+  useEffect(() => {
+    if (!ready) return;
+    const sync = getDesktopSyncService();
+    if (!sync) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        sync.setTimerPaused(false);
+        void sync.onForeground(true);
+      } else {
+        sync.setTimerPaused(true);
+        void sync.onBackground();
+      }
+    };
+    const onFocus = () => {
+      sync.setTimerPaused(false);
+      void sync.onForeground(true);
+    };
+    const onBlur = () => {
+      void sync.onBackground();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [ready]);
+
   useEffect(() => {
     if (ready || error || diskBlocked) return;
     const timeoutId = setTimeout(() => {
@@ -103,6 +136,12 @@ useEffect(() => {
         console.log('初始化成功');
         setReady(true);
         setError(null);
+        // P4 云同步：已登录且会员有效时才真正发请求；未登录完全静默
+        try {
+          void initSyncService().start();
+        } catch (err) {
+          console.warn('[Sync] 启动同步失败:', (err as Error)?.message || err);
+        }
       })
       .catch((err) => {
         console.error('初始化失败:', err);
@@ -152,6 +191,8 @@ useEffect(() => {
                   <ContextMenu />
                   <UpdateHint />
                   <PrivacyPolicyConsentModal visible={ready && !privacyAgreed && !viewingPrivacy} onAgreed={() => { localStorage.setItem('openreel_privacy_agreed_v1','true'); setPrivacyAgreed(true); }} onViewPolicy={() => setViewingPrivacy(true)} />
+                  {/* 云同步首次登录：本机与云端都有数据时二选一（隐私弹窗未同意前不弹） */}
+                  {privacyAgreed && <SyncBaselineModal />}
                   {/* 资源监控浮窗：需在 Router 内取 useLocation 按页面归因；ready 门控使其不覆盖启动/迁移占位层 */}
                   <ResourceOverlay />
                   <Routes>

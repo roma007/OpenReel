@@ -8,6 +8,7 @@ import { File, Paths } from 'expo-file-system';
 import { getKidLockService } from './src/stores/kidLockStore';
 import { SplashOverlay } from './src/components/SplashOverlay';
 import { PrivacyPolicyConsentModal } from './src/components/PrivacyPolicyConsentModal';
+import { SyncBaselineModal } from './src/components/SyncBaselineModal';
 import { usePrivacyConsentStore } from './src/stores/privacyStore';
 import PrivacyPolicyScreen from './src/pages/PrivacyPolicyScreen';
 
@@ -47,6 +48,7 @@ function setupJSErrorLog() {
 setupJSErrorLog();
 
 import { initApp, getStore } from './src/init';
+import { initSyncService, getMobileSyncService } from './src/sync';
 import { MigrationDiskError, type MigrationProgress } from './src/db/expoSqliteProvider';
 import { useThemeStore } from './src/themes/store';
 import { useThemeColors } from './src/themes/useThemeColors';
@@ -188,7 +190,15 @@ export default function App() {
       initFontSizeScale(),
       refreshPrivacy(),
     ])
-      .then(() => setReady(true))
+      .then(() => {
+        setReady(true);
+        // P4 云同步：已登录且会员有效时才真正发请求；未登录完全静默
+        try {
+          void initSyncService().start();
+        } catch (err) {
+          console.warn('[Sync] 启动同步失败:', (err as Error)?.message || err);
+        }
+      })
       .catch((err) => {
         console.error('初始化失败:', err);
         if (err instanceof MigrationDiskError) {
@@ -219,7 +229,22 @@ export default function App() {
     getKidLockService().backfillKidSafe().catch(() => {});
   }, [ready]);
 
-  const navTheme = themeName === 'dark' ? DarkTheme : DefaultTheme;
+  // P4 云同步：回到前台拉取+推送，退到后台只推送并暂停轮询
+  useEffect(() => {
+    if (!ready) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      const sync = getMobileSyncService();
+      if (!sync) return;
+      if (state === 'active') {
+        sync.setTimerPaused(false);
+        void sync.onForeground(true);
+      } else {
+        sync.setTimerPaused(true);
+        void sync.onBackground();
+      }
+    });
+    return () => sub.remove();
+  }, [ready]);  const navTheme = themeName === 'dark' ? DarkTheme : DefaultTheme;
 
   return (
     <SafeAreaProvider>
@@ -252,6 +277,7 @@ export default function App() {
           }}
         />
       )}
+      {ready && !diskBlocked && privacyAgreed && <SyncBaselineModal />}
     </SafeAreaProvider>
   );
 }

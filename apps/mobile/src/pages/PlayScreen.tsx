@@ -15,7 +15,7 @@ import { ArrowLeft, Star, Settings, ChevronRight, X, Play } from 'lucide-react-n
 // 2026-10-04按用户要求「图标用白色实心」实施：原 lucide 图标为描边风格，
 // 给其加 fill 会因路径开放而畸形（Maximize 4 条开放 path、EyeOff 3 弧+斜线、Cast 3 path+line 等），故换图标集。
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { SystemConfigService, UNCATEGORIZED_GENRE, VideoDurationService, resolveDefaultPlayTarget, prefetchPlayTargets } from '@openreel/core';
+import { SystemConfigService, UNCATEGORIZED_GENRE, VideoDurationService, peekSyncService, resolveDefaultPlayTarget, prefetchPlayTargets } from '@openreel/core';
 import { clearCategoryFilterCache } from '../categoryFilterCache';
 import { showToast } from '../components/Toast';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -1123,6 +1123,10 @@ export default function PlayScreen({ route, navigation }: Props) {
       // 多实例共存 → 音频在多个播放器间摇摆 → 声音断续（vc_trace 采样同时出现 3 组 t）。
       // releasePlayer 本身带 didRelease 守卫 + runOnMainThread，安全；卸载已先置空引用防后续访问。
       try { p?.release(); } catch {}
+      // P4 云同步：退出播放页时把最新进度推上去（内部 5 秒节流，未登录直接返回）
+      try {
+        void peekSyncService()?.onPlaybackPause();
+      } catch {}
     };
   }, []);
 

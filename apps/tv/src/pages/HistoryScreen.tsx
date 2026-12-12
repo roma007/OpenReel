@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { Media, WatchHistory } from '@openreel/core';
+import { getSyncStore, peekSyncService, type CloudStubItem, type Media, type WatchHistory } from '@openreel/core';
 import { useThemeColors, useScaledFontSize } from '@openreel/expo-ui';
 
 import { useAppStore, getProvider } from '../useAppStore';
@@ -32,6 +32,8 @@ export function HistoryScreen() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cloudStubs, setCloudStubs] = useState<CloudStubItem[]>([]);
+  const lastSyncAt = getSyncStore()((st) => st.lastSyncAt);
 
   const clearHistory = useAppStore((s) => s.clearHistory);
 
@@ -55,6 +57,20 @@ export function HistoryScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // 云同步：本机未采集的云端记录（只提示片名，避免伪造本地条目）
+  useEffect(() => {
+    let alive = true;
+    peekSyncService()
+      ?.listStubs()
+      .then((list) => {
+        if (alive) setCloudStubs(list.filter((i) => i.kind !== 'favorite'));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [lastSyncAt]);
 
   // 两次确认的 3 秒窗口（对齐 VideoManagementScreen 危险操作交互）
   useEffect(() => {
@@ -145,6 +161,14 @@ export function HistoryScreen() {
             )}
           />
         )}
+
+        {cloudStubs.length > 0 ? (
+          <Text style={[styles.status, { color: colors.mutedForeground, fontSize: scale(15), marginTop: tv(12) }]}>
+            云端还有 {cloudStubs.length} 条未采集的观看记录：
+            {cloudStubs.slice(0, 3).map((i) => i.title || '未知影片').join('、')}
+            {cloudStubs.length > 3 ? ' 等' : ''}（在手机或桌面端搜索采集后可继续观看）
+          </Text>
+        ) : null}
 
         {totalPages > 1 ? (
           <View style={[styles.pager, { borderTopColor: colors.border }]}>

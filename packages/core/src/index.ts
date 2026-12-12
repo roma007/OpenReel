@@ -114,7 +114,21 @@ export { getUpdateBadgeStore, type UpdateBadgeState } from './stores/updateBadge
 // 账号 / 会员 / 云同步客户端
 export * from './cloud/types';
 export { AccountClient, defaultCloudFetch, type AccountClientOptions } from './cloud/accountClient';
-export { SyncEngine, type SyncResult, type SyncEngineOptions, type SyncKind } from './cloud/syncEngine';
+export {
+  SyncEngine,
+  type SyncResult,
+  type SyncEngineOptions,
+  type SyncKind,
+  type CloudStubItem,
+} from './cloud/syncEngine';
+export {
+  SyncService,
+  setSyncService,
+  getSyncService,
+  peekSyncService,
+  type SyncServiceOptions,
+} from './cloud/syncService';
+export { getSyncStore, type SyncState, type SyncBlockedReason, type SyncBaselineState } from './cloud/syncStore';
 export { SessionStore, DeviceIdentity } from './cloud/session';
 export {
   getAccountClient,

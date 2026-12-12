@@ -24,7 +24,8 @@ import {
   Tv,
   UserRound,
 } from 'lucide-react-native';
-import { getAccountStore } from '@openreel/core';
+import { getAccountStore, peekSyncService } from '@openreel/core';
+import { SyncStatusCard } from '../components/SyncStatusCard';
 import { useThemeColors } from '../themes/useThemeColors';
 import { useThemeStore } from '../themes/store';
 import { useScaledFontSize } from '../themes/useScaledFontSize';
@@ -312,6 +313,10 @@ export default function AccountScreen({ navigation }: Props) {
   };
 
   const handleLogout = async () => {
+    // 先把未推送的本地改动送上去，再退出（网络失败不阻塞退出）
+    try {
+      await peekSyncService()?.flushBeforeLogout();
+    } catch {}
     await logout();
     showToast('已退出登录', 'info');
   };
@@ -530,6 +535,8 @@ export default function AccountScreen({ navigation }: Props) {
                     </View>
                   )}
                 </View>
+
+                <SyncStatusCard />
 
                 {/* 兑换激活码 */}
                 <View style={styles.card}>
