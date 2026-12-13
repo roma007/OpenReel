@@ -8,7 +8,9 @@
  * - 服务端 rev 是唯一权威版本，本地不比较设备时钟；
  * - 本地登录后产生的变更由 SQLite 触发器写入 `sync_outbox`（本文件不写业务表触发同步）；
  * - 应用远端变更时会二次触发 `sync_outbox`，因此每条应用完必须清掉该键的 outbox 行（去回声）；
- * - 本地同键存在待推送变更时**本地优先**：pull 不覆盖本地，只记录 serverRev，推送时自然覆盖云端；
+ * - 冲突裁决只认服务端 rev（谁后写入谁赢）：pull 到的 rev 比本地已应用的新就采用云端，
+ *   本地同键待推送的旧改动会被丢弃；push 被服务端拒绝（本地 baseRev 落后）时同样采用云端那份并清掉 outbox；
+ * - 拉不到本地媒体（未采集）的进度写入 `cloud_stub.pending_payload`，等本端采集到再补写；
  * - 拉不到本地媒体（未采集）的进度写入 `cloud_stub.pending_payload`，等本端采集到再补写；
  * - 幂等：同一次 syncNow 内的 push 失败不会丢 outbox，next_retry_at 指数退避。
  *
@@ -221,7 +223,10 @@ export class SyncEngine {
 
   /**
    * 应用一条远端变更。
-   * 返回 false 表示跳过（本地同键待推送 → 本地优先）。
+   * 返回 false 表示跳过（该 rev 已经应用过）。
+   *
+   * 冲突裁决只认服务端 rev：能走到下面说明服务端这份的 rev 比本地已应用的新，
+   * 无论本地有没有待推送的同键改动，一律采用服务端这份（新的一方覆盖旧的一方）。
    *
    * 注意：写业务表会再次触发 SQLite 触发器写 outbox，所以每条最后都要删掉该键的 outbox 行。
    */
@@ -232,16 +237,9 @@ export class SyncEngine {
       return false;
     }
 
-    const dirty = await this.db.selectOne<{ id: number }>(
-      `SELECT id FROM sync_outbox WHERE kind = ? AND entity_key = ? LIMIT 1`,
-      [change.kind, change.key]
-    );
-    if (dirty) {
-      // 本地这键还有没推上去的改动：保留本地值，只记下服务端 rev，push 时作为 baseRev
-      await this.setState(change.kind, change.key, change.rev, change.deleted);
-      return false;
-    }
-
+    // 冲突裁决：能以 rev 走到这里，说明服务端这份比本地已应用的版本更新。
+    // 本地即便还有没推出去的改动，也一律采用服务端这份（新的一方覆盖旧的一方）；
+    // 应用后会删掉该键的 outbox 行，等价于丢弃本地这条旧改动。
     try {
       if (change.deleted) {
         await this.deleteLocal(change.kind, change.key);
@@ -446,7 +444,10 @@ export class SyncEngine {
         Array.isArray(res?.rejected) ? res.rejected : [];
 
       for (const item of applied) {
-        await this.setState(item.kind as SyncKind, item.key, item.rev, false);
+        // sync_state.deleted 必须与「服务端这份实际是删除还是存在」一致，
+        // 否则客户端会以为本地还有一条服务端已删除的数据
+        const sent = sendable.find((row) => row.kind === item.kind && row.entity_key === item.key);
+        await this.setState(item.kind as SyncKind, item.key, item.rev, sent?.op === 'delete');
       }
       if (applied.length) {
         const ids = sendable
@@ -463,11 +464,22 @@ export class SyncEngine {
 
       if (!rejected.length) return pushed;
 
-      // 服务端有更新版本：记下 serverRev 作为新的 baseRev 后重推（本地优先），最多 3 轮
+      // 冲突裁决：服务端 rev 更大 = 服务端那份是后写入的（更新）。
+      // 直接采用服务端那份并丢弃本地这条旧改动，不再「本地优先重推」。
       for (const item of rejected) {
-        await this.setState(item.kind as SyncKind, item.key, item.serverRev, Boolean(item.deleted));
+        await this.db.execute(`DELETE FROM sync_outbox WHERE kind = ? AND entity_key = ?`, [
+          item.kind,
+          item.key,
+        ]);
+        await this.applyRemote({
+          kind: item.kind as SyncKind,
+          key: item.key,
+          rev: item.serverRev,
+          deleted: Boolean(item.deleted),
+          payload: item.payload ?? null,
+        });
+        this.log(`冲突裁决 ${item.kind}/${item.key}：远端 rev=${item.serverRev} 更新，采用远端`);
       }
-      this.log(`服务端已有更新：${rejected.length} 条，重推中`);
     }
     return pushed;
   }

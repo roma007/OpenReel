@@ -62,7 +62,7 @@ export function SyncStatusCard() {
         </div>
         <Button variant="outline" size="sm" disabled={!enabled || running || !service} onClick={handleSync}>
           <RefreshCw className={`size-4 mr-2 ${running ? 'animate-spin' : ''}`} />
-          {running ? '同步中…' : '立即同步'}
+          {running ? '同步中…' : lastError ? '重试同步' : '立即同步'}
         </Button>
       </div>
 
@@ -84,7 +84,10 @@ export function SyncStatusCard() {
       )}
 
       {lastError && enabled && (
-        <p className="text-sm text-destructive mt-2">{lastError}</p>
+        <p className="text-sm text-destructive mt-2">
+          {lastError}
+          <span className="text-muted-foreground">（自动同步会继续重试，也可以点右上角「重试同步」立刻手动同步）</span>
+        </p>
       )}
 
       <p className="text-xs text-muted-foreground mt-4 leading-5">

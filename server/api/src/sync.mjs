@@ -149,14 +149,21 @@ export function registerSyncRoutes({ router, q, limiter }) {
 
       for (const c of changes) {
         const current = q.get(
-          `SELECT rev, deleted FROM sync_records WHERE user_id = ? AND kind = ? AND entity_key = ?`,
+          `SELECT rev, deleted, payload FROM sync_records WHERE user_id = ? AND kind = ? AND entity_key = ?`,
           user.id,
           c.kind,
           c.key
         );
-        // 服务端已有非删除态更新 → 客户端版本落后，先拉回再重推（避免静默丢别人设备的新数据）
-        if (current && !current.deleted && c.baseRev > 0 && c.baseRev < current.rev) {
-          rejected.push({ kind: c.kind, key: c.key, serverRev: current.rev });
+        // 冲突裁决：服务端 rev 更大 = 服务端这份是后写入的（更新），本地这份是旧的。
+        // 一律以服务端为准，并把服务端当前值回给客户端，由客户端直接采用（新的一方覆盖旧的一方）。
+        if (current && c.baseRev > 0 && c.baseRev < current.rev) {
+          rejected.push({
+            kind: c.kind,
+            key: c.key,
+            serverRev: current.rev,
+            deleted: Boolean(current.deleted),
+            payload: current.payload ? JSON.parse(current.payload) : null,
+          });
           continue;
         }
 

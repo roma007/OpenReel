@@ -63,6 +63,7 @@ export function AccountScreen() {
   const syncLastAt = syncStore((s) => s.lastSyncAt);
   const syncBaseline = syncStore((s) => s.baseline);
   const syncBlocked = syncStore((s) => s.blocked);
+  const syncLastError = syncStore((s) => s.lastError);
   const syncStatusText = syncBlocked === 'membership'
     ? '会员已到期，同步已暂停（本地数据不受影响）'
     : syncBlocked === 'auth'
@@ -71,9 +72,11 @@ export function AccountScreen() {
         ? '等待选择初始化方向（请在手机或桌面端完成）'
         : !syncEnabled
           ? '未开启'
-          : syncPending > 0
-            ? `已开启 · 有 ${syncPending} 项待上传`
-            : `已开启 · 上次同步 ${syncLastAt ? formatTime(new Date(syncLastAt).toISOString()) : '尚未同步'}`;
+          : syncLastError
+            ? `自动同步失败：${syncLastError}（可点下方按钮手动重试）`
+            : syncPending > 0
+              ? `已开启 · 有 ${syncPending} 项待上传`
+              : `已开启 · 上次同步 ${syncLastAt ? formatTime(new Date(syncLastAt).toISOString()) : '尚未同步'}`;
 
   const [challenge, setChallenge] = useState<DeviceCodeChallenge | null>(null);
   const [remaining, setRemaining] = useState(0);
@@ -380,7 +383,7 @@ export function AccountScreen() {
                 同步状态：{syncStatusText}
               </Text>
               <View style={styles.buttonRow}>
-                {actionButton('account-sync-now', syncRunning ? '同步中…' : '立即同步', () => {
+                {actionButton('account-sync-now', syncRunning ? '同步中…' : syncLastError ? '重试同步' : '立即同步', () => {
                   const svc = peekSyncService();
                   if (svc) void svc.syncNow();
                 }, !syncEnabled || syncRunning)}

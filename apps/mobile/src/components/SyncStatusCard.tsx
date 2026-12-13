@@ -67,7 +67,7 @@ export function SyncStatusCard() {
         >
           <RefreshCw size={14} color={colors.textSecondary} />
           <Text style={[styles.btnText, { color: colors.textSecondary }]}>
-            {running ? '同步中…' : '立即同步'}
+            {running ? '同步中…' : lastError ? '重试同步' : '立即同步'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -93,7 +93,9 @@ export function SyncStatusCard() {
         </Text>
       )}
       {lastError && enabled && (
-        <Text style={[styles.note, { color: colors.error }]}>{lastError}</Text>
+        <Text style={[styles.note, { color: colors.error }]}>
+          {lastError}（自动同步会继续重试，也可以点上方「重试同步」手动同步）
+        </Text>
       )}
 
       <Text style={[styles.footer, { color: colors.mutedForeground }]}>
