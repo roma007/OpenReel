@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "movie-app-desktop"
-version = "1.0.269"
+version = "1.0.270"
 dependencies = [
  "base64 0.22.1",
  "fs2",

@@ -10,14 +10,15 @@
  * - 应用远端变更时会二次触发 `sync_outbox`，因此每条应用完必须清掉该键的 outbox 行（去回声）；
  * - 冲突裁决只认服务端 rev（谁后写入谁赢）：pull 到的 rev 比本地已应用的新就采用云端，
  *   本地同键待推送的旧改动会被丢弃；push 被服务端拒绝（本地 baseRev 落后）时同样采用云端那份并清掉 outbox；
- * - 拉不到本地媒体（未采集）的进度写入 `cloud_stub.pending_payload`，等本端采集到再补写；
- * - 拉不到本地媒体（未采集）的进度写入 `cloud_stub.pending_payload`，等本端采集到再补写；
+ * - 拉不到本地媒体（未采集）或本地缺少对应 episode 详情时，完整载荷挂起到 `cloud_stub.pending_payload`，
+ *   后续 flushStubs 按需补详情/等采集后再落库，未真正写入业务表绝不删除挂起项；
  * - 幂等：同一次 syncNow 内的 push 失败不会丢 outbox，next_retry_at 指数退避。
  *
  * 不做的事：本文件不判断会员资格（服务端 402 才是唯一闸门），也不做长连接/推送服务。
  */
 
 import type { DatabaseProvider } from '../db/provider';
+import { MediaDetailService } from '../services/mediaDetailService';
 import { CloudApiError, CloudAuthRequiredError } from './types';
 
 export interface SyncMeta {
@@ -63,6 +64,18 @@ interface RemoteChange {
   updatedAt?: string;
 }
 
+/** cloud_stub.pending_payload 中的一条挂起变更（同一影片可挂多条历史/线路进度）。 */
+interface PendingEntry {
+  kind: SyncKind;
+  key: string;
+  payload: any;
+  rev?: number;
+}
+
+interface HydrateBudget {
+  remaining: number;
+}
+
 export interface SyncResult {
   pulled: number;
   pushed: number;
@@ -88,6 +101,13 @@ export interface SyncEngineOptions {
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const MAX_PUSH_ROUNDS = 3;
+/** 同一媒体补详情失败后的重试冷却，避免每 60 秒轮询都打源站。 */
+const HYDRATE_RETRY_MS = 10 * 60_000;
+/** 单次 flushStubs 最多触发几次按需详情拉取，避免一次同步被大量联网阻塞。 */
+const MAX_HYDRATE_PER_FLUSH = 1;
+/** 存量修复只做一次（修复的是老版本 flushStubs 误删挂起数据的遗留空缺）。 */
+const STUB_REPAIR_MARKER_KIND = '__meta__';
+const STUB_REPAIR_MARKER_KEY = 'stub_repair_v1';
 
 function sqliteNow(iso = new Date().toISOString()): string {
   return iso;
@@ -101,6 +121,10 @@ export class SyncEngine {
   private readonly now: () => number;
   private readonly log: (m: string) => void;
   private inFlight: Promise<SyncResult> | null = null;
+  /** 按需详情服务（仅在本端缺 episode 映射时懒加载，用于补出剧集后再落库） */
+  private detailService: MediaDetailService | null = null;
+  /** mediaId → 上次尝试补详情的时间（节流失败重试） */
+  private readonly hydrateAttempts = new Map<number, number>();
 
   constructor(options: SyncEngineOptions) {
     this.db = options.db;
@@ -123,8 +147,9 @@ export class SyncEngine {
    */
   async syncNow(options: { force?: boolean } = {}): Promise<SyncResult> {
     return this.runGuarded(async (fingerprint, result) => {
-      result.stubbed = await this.flushStubs();
       result.pulled = await this.pullAll(fingerprint);
+      // 拉取后立即处理挂起记录（按 updated_at 倒序，最新缺失记录优先补详情/落库）
+      result.stubbed = await this.flushStubs();
       result.pushed = await this.pushAll(fingerprint);
     });
   }
@@ -132,8 +157,8 @@ export class SyncEngine {
   /** 只拉取（前台轮询用：无变更时响应 < 1KB）。 */
   async pullNow(): Promise<SyncResult> {
     return this.runGuarded(async (fingerprint, result) => {
-      result.stubbed = await this.flushStubs();
       result.pulled = await this.pullAll(fingerprint);
+      result.stubbed = await this.flushStubs();
     });
   }
 
@@ -189,6 +214,12 @@ export class SyncEngine {
   // ---------------------------------------------------------------------------
 
   private async pullAll(fingerprint: string): Promise<number> {
+    try {
+      await this.repairMissingAppliedStates();
+    } catch (err) {
+      // 存量修复失败不能阻塞正常同步
+      this.log(`存量同步记录修复检查失败：${(err as Error)?.message || err}`);
+    }
     let applied = 0;
     for (let guard = 0; guard < 20; guard += 1) {
       const cursor = await this.getCursor();
@@ -244,7 +275,11 @@ export class SyncEngine {
       if (change.deleted) {
         await this.deleteLocal(change.kind, change.key);
       } else {
-        await this.upsertLocal(change);
+        const applied = await this.applyLocalChange(change);
+        if (!applied) {
+          // 本端缺少媒体或对应剧集：保留完整载荷挂起，等 flushStubs 补详情/补采集后再落库
+          await this.savePending(change);
+        }
       }
       await this.setState(change.kind, change.key, change.rev, change.deleted);
       await this.db.execute(`DELETE FROM sync_outbox WHERE kind = ? AND entity_key = ?`, [
@@ -263,10 +298,11 @@ export class SyncEngine {
       await this.db.execute(`DELETE FROM hidden_genre WHERE sub_type = ?`, [key]);
       return;
     }
-    const mediaId = await this.resolveMediaId(key.split('|')[0]);
+    const mediaKey = key.split('|')[0];
+    const mediaId = await this.resolveMediaId(mediaKey);
     if (mediaId == null) {
-      // 本端没有这部片：删掉挂起记录即可
-      await this.db.execute(`DELETE FROM cloud_stub WHERE media_key = ?`, [key.split('|')[0]]);
+      // 本端没有这部片：只移除该实体对应的挂起项（同一影片可能还挂有其它行为数据）
+      await this.removePendingEntry(mediaKey, kind, key);
       return;
     }
     if (kind === 'favorite') {
@@ -279,7 +315,10 @@ export class SyncEngine {
     }
     const episodeKey = key.split('|')[1] || '0';
     const episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
-    if (episodeId == null) return;
+    if (episodeId == null) {
+      await this.removePendingEntry(mediaKey, kind, key);
+      return;
+    }
     if (kind === 'history') {
       await this.db.execute(`DELETE FROM watch_history WHERE media_id = ? AND episode_id = ?`, [
         mediaId,
@@ -296,26 +335,27 @@ export class SyncEngine {
     }
   }
 
-  private async upsertLocal(change: RemoteChange): Promise<void> {
+  /**
+   * 把一条远端（或挂起）非删除载荷写入本地业务表。
+   * 返回 true 表示已真正落库（或按业务规则可安全丢弃，如线路映射不到）；
+   * 返回 false 表示当前本端缺少媒体/剧集映射，调用方必须保留挂起载荷等待重试。
+   */
+  private async applyLocalChange(change: RemoteChange, hydrateBudget?: HydrateBudget): Promise<boolean> {
     const payload = change.payload || {};
     if (change.kind === 'hidden_genre') {
-      if (!payload.subType && !change.key) return;
+      if (!payload.subType && !change.key) return true;
       const subType = String(payload.subType || change.key);
       await this.db.execute(
         `INSERT INTO hidden_genre (sub_type, created_at) VALUES (?, ?)
          ON CONFLICT(sub_type) DO NOTHING`,
         [subType, payload.createdAt || sqliteNow()]
       );
-      return;
+      return true;
     }
 
     const mediaKey = String(payload.mediaKey || change.key.split('|')[0]);
     const mediaId = await this.resolveMediaId(mediaKey);
-    if (mediaId == null) {
-      // 本端还没采集这部片：保存展示信息 + 挂起载荷，采集到之后由 flushStubs 补写
-      await this.saveStub(mediaKey, payload, change.kind);
-      return;
-    }
+    if (mediaId == null) return false;
 
     if (change.kind === 'favorite') {
       await this.db.execute(
@@ -323,7 +363,7 @@ export class SyncEngine {
          ON CONFLICT(media_id) DO NOTHING`,
         [`sync-${mediaId}`, mediaId, payload.createdAt || sqliteNow()]
       );
-      return;
+      return true;
     }
 
     if (change.kind === 'dislike') {
@@ -332,15 +372,17 @@ export class SyncEngine {
          ON CONFLICT(media_id) DO NOTHING`,
         [mediaId, payload.createdAt || sqliteNow()]
       );
-      return;
+      return true;
     }
 
     const episodeKey = String(payload.episodeKey || change.key.split('|')[1] || '0');
-    const episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
-    if (episodeId == null) {
-      await this.saveStub(mediaKey, payload, change.kind);
-      return;
+    let episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
+    if (episodeId == null && episodeKey !== '0' && hydrateBudget) {
+      // 本端只有片库索引、详情缓存已淘汰/未拉取：按需补详情把 episode 建出来再落库
+      const hydrated = await this.tryHydrateMediaDetail(mediaId, hydrateBudget);
+      if (hydrated) episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
     }
+    if (episodeId == null) return false;
 
     if (change.kind === 'history') {
       const existing = await this.db.selectOne<{ id: string }>(
@@ -362,7 +404,7 @@ export class SyncEngine {
           [`sync-${mediaId}-${episodeId}`, mediaId, episodeId, progress, duration, payload.sourceId || null, updatedAt]
         );
       }
-      return;
+      return true;
     }
 
     if (change.kind === 'line_progress') {
@@ -371,7 +413,7 @@ export class SyncEngine {
         `SELECT id FROM play_source WHERE episode_id = ? AND source_id = ? ORDER BY is_active DESC LIMIT 1`,
         [episodeId, sourceKey]
       );
-      if (!playSource) return; // 线路级进度映射不到就丢弃，不影响主进度
+      if (!playSource) return true; // 线路级进度映射不到就丢弃，不影响主进度
       await this.db.execute(
         `INSERT INTO watch_line_progress (media_id, episode_id, play_source_id, source_id, progress, duration, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -387,6 +429,29 @@ export class SyncEngine {
           payload.updatedAt || sqliteNow(this.nowIso()),
         ]
       );
+      return true;
+    }
+    return false;
+  }
+
+  /** 补详情并建出 episode/play_source；失败按冷却节流，后续轮询再试。 */
+  private async tryHydrateMediaDetail(mediaId: number, budget: HydrateBudget): Promise<boolean> {
+    if (budget.remaining <= 0) return false;
+    const last = this.hydrateAttempts.get(mediaId);
+    if (last != null && this.now() - last < HYDRATE_RETRY_MS) return false;
+    budget.remaining -= 1;
+    this.hydrateAttempts.set(mediaId, this.now());
+    try {
+      this.detailService ??= new MediaDetailService(this.db);
+      const res = await this.detailService.ensureDetail(mediaId);
+      if (!res.ok) {
+        this.log(`补详情失败 media=${mediaId}：${res.error || '无可用视频源'}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      this.log(`补详情异常 media=${mediaId}：${(err as Error)?.message || err}`);
+      return false;
     }
   }
 
@@ -652,8 +717,69 @@ export class SyncEngine {
     return null;
   }
 
-  private async saveStub(mediaKey: string, payload: any, kind: SyncKind): Promise<void> {
-    const meta = payload?.meta || {};
+  // ---------------------------------------------------------------------------
+  // 挂起数据（cloud_stub.pending_payload）
+  // ---------------------------------------------------------------------------
+
+  /** 解析挂起载荷；兼容旧版「单条 payload + __kind」格式与新版本多条 entries 格式。 */
+  private parsePending(raw: string | null): PendingEntry[] {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.v === 2 && Array.isArray(parsed.entries)) {
+        return parsed.entries.filter(
+          (e: any) => e && typeof e.kind === 'string' && typeof e.key === 'string'
+        );
+      }
+      if (parsed && typeof parsed === 'object') {
+        const kind = (parsed.__kind as SyncKind) || 'history';
+        const mediaKey = String(parsed.mediaKey || '');
+        if (!mediaKey) return [];
+        const episodeKey = String(parsed.episodeKey || '0');
+        let key = mediaKey;
+        if (kind === 'history') key = `${mediaKey}|${episodeKey}`;
+        else if (kind === 'line_progress') {
+          key = `${mediaKey}|${episodeKey}|${String(parsed.sourceKey || '')}`;
+        }
+        return [{ kind, key, payload: parsed }];
+      }
+    } catch {
+      // 非法 JSON 视为无挂起项
+    }
+    return [];
+  }
+
+  private serializePending(entries: PendingEntry[]): string {
+    return JSON.stringify({ v: 2, entries });
+  }
+
+  /** 把一条未能落库的远端变更并入 cloud_stub（同影片可挂多条历史/线路进度）。 */
+  private async savePending(change: RemoteChange): Promise<void> {
+    const payload = change.payload || {};
+    const mediaKey = String(payload.mediaKey || change.key.split('|')[0]);
+    if (!mediaKey) return;
+    const existing = await this.db.selectOne<{
+      pending_payload: string | null;
+      title: string | null;
+      year: number | null;
+      type: string | null;
+      poster_url: string | null;
+    }>(
+      `SELECT pending_payload, title, year, type, poster_url FROM cloud_stub WHERE media_key = ?`,
+      [mediaKey]
+    );
+    const entries = this.parsePending(existing?.pending_payload ?? null).filter(
+      (e) => !(e.kind === change.kind && e.key === change.key)
+    );
+    const cleanPayload: any = { ...payload };
+    delete cleanPayload.__kind;
+    entries.push({ kind: change.kind, key: change.key, payload: cleanPayload, rev: change.rev });
+    const meta = payload.meta || {};
+    const yearNum = Number(meta.year);
+    const title = typeof meta.title === 'string' && meta.title ? meta.title : existing?.title ?? null;
+    const year = Number.isFinite(yearNum) && yearNum > 0 ? Math.floor(yearNum) : existing?.year ?? null;
+    const type = meta.type || existing?.type || null;
+    const poster = meta.poster || existing?.poster_url || null;
     await this.db.execute(
       `INSERT INTO cloud_stub (media_key, title, year, type, poster_url, pending_payload, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -666,49 +792,194 @@ export class SyncEngine {
          updated_at = excluded.updated_at`,
       [
         mediaKey,
-        meta.title || null,
-        Number.isFinite(Number(meta.year)) && Number(meta.year) > 0 ? Number(meta.year) : null,
-        meta.type || null,
-        meta.poster || null,
-        JSON.stringify({ ...payload, __kind: kind }),
+        title,
+        year,
+        type,
+        poster,
+        this.serializePending(entries),
         sqliteNow(this.nowIso()),
       ]
     );
   }
 
-  /** 本端采集到云端的片子后，把挂起的进度/收藏补写进本地库。 */
+  /** 移除某个挂起项；同一影片的其它挂起项保留，全部清空才删除 stub 行。 */
+  private async removePendingEntry(mediaKey: string, kind: SyncKind, key: string): Promise<void> {
+    const existing = await this.db.selectOne<{ pending_payload: string | null }>(
+      `SELECT pending_payload FROM cloud_stub WHERE media_key = ?`,
+      [mediaKey]
+    );
+    if (!existing) return;
+    const entries = this.parsePending(existing.pending_payload);
+    const remaining = entries.filter((e) => !(e.kind === kind && e.key === key));
+    if (remaining.length === entries.length) return;
+    if (!remaining.length) {
+      await this.db.execute(`DELETE FROM cloud_stub WHERE media_key = ?`, [mediaKey]);
+      return;
+    }
+    await this.db.execute(`UPDATE cloud_stub SET pending_payload = ? WHERE media_key = ?`, [
+      this.serializePending(remaining),
+      mediaKey,
+    ]);
+  }
+
+  /**
+   * 本端采集到云端的片子 / 拉取到详情后，把挂起的进度/收藏补写进本地库。
+   * 每条挂起项独立判断：只有真正落库才移除；缺剧集时按需拉详情（限次），失败保留待重试。
+   */
   async flushStubs(): Promise<number> {
     const stubs = await this.db.select<{ media_key: string; pending_payload: string | null }>(
-      `SELECT media_key, pending_payload FROM cloud_stub WHERE pending_payload IS NOT NULL LIMIT 50`
+      `SELECT media_key, pending_payload FROM cloud_stub
+        WHERE pending_payload IS NOT NULL
+        ORDER BY updated_at DESC
+        LIMIT 50`
     );
+    const budget: HydrateBudget = { remaining: MAX_HYDRATE_PER_FLUSH };
     let flushed = 0;
     for (const stub of stubs) {
-      const mediaId = await this.resolveMediaId(stub.media_key);
-      if (mediaId == null) continue;
-      let payload: any = null;
-      try {
-        payload = stub.pending_payload ? JSON.parse(stub.pending_payload) : null;
-      } catch {
-        payload = null;
+      const entries = this.parsePending(stub.pending_payload);
+      if (!entries.length) {
+        await this.db.execute(`DELETE FROM cloud_stub WHERE media_key = ?`, [stub.media_key]);
+        continue;
       }
-      if (payload) {
-        // 用与远端应用相同的落库逻辑；写库触发的 outbox 行随后清掉（不需要回推云端）
-        await this.upsertLocal({
-          kind: payload.__kind || 'history',
-          key: stub.media_key,
-          payload: { ...payload, mediaKey: stub.media_key },
+      const remaining: PendingEntry[] = [];
+      let appliedAny = false;
+      for (const entry of entries) {
+        const change: RemoteChange = {
+          kind: entry.kind,
+          key: entry.key,
+          payload: { ...(entry.payload || {}), mediaKey: entry.payload?.mediaKey || stub.media_key },
           deleted: false,
-          rev: 0,
-        } as RemoteChange);
-        await this.db.execute(
-          `DELETE FROM sync_outbox WHERE entity_key = ? OR entity_key LIKE ?`,
-          [stub.media_key, `${stub.media_key}|%`]
-        );
+          rev: entry.rev ?? 0,
+        };
+        const applied = await this.applyLocalChange(change, budget);
+        if (applied) {
+          appliedAny = true;
+          flushed += 1;
+          // 写库触发的 outbox 回声清掉（不需要回推云端）
+          await this.db.execute(`DELETE FROM sync_outbox WHERE kind = ? AND entity_key = ?`, [
+            entry.kind,
+            entry.key,
+          ]);
+        } else {
+          remaining.push(entry);
+        }
       }
-      await this.db.execute(`DELETE FROM cloud_stub WHERE media_key = ?`, [stub.media_key]);
-      flushed += 1;
+      if (!remaining.length) {
+        await this.db.execute(`DELETE FROM cloud_stub WHERE media_key = ?`, [stub.media_key]);
+      } else if (appliedAny) {
+        await this.db.execute(`UPDATE cloud_stub SET pending_payload = ? WHERE media_key = ?`, [
+          this.serializePending(remaining),
+          stub.media_key,
+        ]);
+      }
     }
     return flushed;
+  }
+
+  /**
+   * 一次性存量修复：老版本 flushStubs 会误删未落库的挂起项，同时 sync_state 已推进，
+   * 导致这批记录永久缺失。启动后首次拉取前扫描 history/line_progress 的 sync_state，
+   * 找出「服务端已应用但本端业务表不存在」的条目，清状态并回退游标重拉（重拉后进入挂起/补详情流程）。
+   */
+  private async repairMissingAppliedStates(): Promise<void> {
+    const done = await this.db.selectOne<{ x: number }>(
+      `SELECT 1 AS x FROM sync_state WHERE kind = ? AND entity_key = ? LIMIT 1`,
+      [STUB_REPAIR_MARKER_KIND, STUB_REPAIR_MARKER_KEY]
+    );
+    if (done) return;
+
+    const states = await this.db.select<{ kind: string; entity_key: string; rev: number }>(
+      `SELECT kind, entity_key, rev FROM sync_state
+        WHERE deleted = 0 AND kind IN ('history', 'line_progress')
+        ORDER BY rev ASC`
+    );
+    const missing: Array<{ kind: SyncKind; key: string; rev: number }> = [];
+
+    if (states.length) {
+      const outboxDeletes = new Set(
+        (
+          await this.db.select<{ kind: string; entity_key: string }>(
+            `SELECT kind, entity_key FROM sync_outbox WHERE op = 'delete'`
+          )
+        ).map((r) => `${r.kind}|${r.entity_key}`)
+      );
+      const pendingRows = await this.db.select<{ media_key: string; pending_payload: string | null }>(
+        `SELECT media_key, pending_payload FROM cloud_stub WHERE pending_payload IS NOT NULL`
+      );
+      const pendingKeys = new Set<string>();
+      for (const row of pendingRows) {
+        for (const e of this.parsePending(row.pending_payload)) {
+          pendingKeys.add(`${e.kind}|${e.key}`);
+        }
+      }
+      const histRows = await this.db.select<{ media_id: number; episode_id: number | null }>(
+        `SELECT media_id, episode_id FROM watch_history`
+      );
+      const histSet = new Set(histRows.map((r) => `${r.media_id}:${r.episode_id ?? 0}`));
+      const lineRows = await this.db.select<{
+        media_id: number;
+        episode_id: number | null;
+        source_id: string | null;
+      }>(`SELECT media_id, episode_id, source_id FROM watch_line_progress`);
+      const lineSet = new Set(
+        lineRows.map((r) => `${r.media_id}:${r.episode_id ?? 0}:${r.source_id ?? ''}`)
+      );
+      const mediaCache = new Map<string, number | null>();
+      const epCache = new Map<string, number | null>();
+
+      for (const st of states) {
+        const kind = st.kind as SyncKind;
+        if (outboxDeletes.has(`${kind}|${st.entity_key}`)) continue;
+        if (pendingKeys.has(`${kind}|${st.entity_key}`)) continue;
+        const parts = st.entity_key.split('|');
+        const mediaKey = parts[0];
+        const episodeKey = parts[1] || '0';
+        const sourceKey = parts[2] || '';
+        let mediaId = mediaCache.get(mediaKey);
+        if (mediaId === undefined) {
+          mediaId = await this.resolveMediaId(mediaKey);
+          mediaCache.set(mediaKey, mediaId);
+        }
+        let present = false;
+        if (mediaId != null) {
+          const cacheKey = `${mediaId}:${episodeKey}`;
+          let episodeId = epCache.get(cacheKey);
+          if (episodeId === undefined) {
+            episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
+            epCache.set(cacheKey, episodeId);
+          }
+          if (episodeId != null) {
+            present =
+              kind === 'history'
+                ? histSet.has(`${mediaId}:${episodeId}`)
+                : lineSet.has(`${mediaId}:${episodeId}:${sourceKey}`);
+          }
+        }
+        if (!present) missing.push({ kind, key: st.entity_key, rev: Number(st.rev) || 0 });
+      }
+    }
+
+    if (missing.length) {
+      for (const m of missing) {
+        await this.db.execute(`DELETE FROM sync_state WHERE kind = ? AND entity_key = ?`, [m.kind, m.key]);
+      }
+      const revs = missing.map((m) => m.rev).filter((r) => Number.isFinite(r) && r > 0);
+      const minRev = revs.length ? Math.min(...revs) : 0;
+      if (minRev > 0) {
+        const cursor = await this.getCursor();
+        if (cursor.last_pull_rev >= minRev) {
+          await this.setCursor({ last_pull_rev: minRev - 1 });
+        }
+      }
+      this.log(`存量修复：${missing.length} 条已应用记录本机缺失，回退游标至 rev=${Math.max(0, minRev - 1)} 重拉`);
+    }
+
+    await this.db.execute(
+      `INSERT INTO sync_state (kind, entity_key, rev, deleted, updated_at)
+       VALUES (?, ?, 1, 0, ?)
+       ON CONFLICT(kind, entity_key) DO UPDATE SET updated_at = excluded.updated_at`,
+      [STUB_REPAIR_MARKER_KIND, STUB_REPAIR_MARKER_KEY, sqliteNow(this.nowIso())]
+    );
   }
 
   /** 本机是否已有可同步的行为数据（首次登录弹窗判断用）。 */
@@ -732,25 +1003,34 @@ export class SyncEngine {
               pending_payload AS pendingPayload, updated_at AS updatedAt
          FROM cloud_stub ORDER BY updated_at DESC`
     );
-    return rows.map((r) => {
-      let payload: any = null;
-      try {
-        payload = r.pendingPayload ? JSON.parse(r.pendingPayload) : null;
-      } catch {
-        payload = null;
-      }
-      return {
-        mediaKey: r.mediaKey,
-        title: r.title,
-        year: r.year,
-        type: r.type,
-        posterUrl: r.posterUrl,
-        kind: payload?.__kind || 'history',
-        progress: Number(payload?.progress) || 0,
-        duration: Number(payload?.duration) || 0,
-        updatedAt: r.updatedAt,
-      };
+    const items: CloudStubItem[] = [];
+    const timeOf = (e: PendingEntry): number => {
+      const t = Date.parse(String(e.payload?.updatedAt || ''));
+      return Number.isFinite(t) ? t : 0;
+    };
+    const toItem = (row: any, entry: PendingEntry): CloudStubItem => ({
+      mediaKey: row.mediaKey,
+      title: row.title,
+      year: row.year,
+      type: row.type,
+      posterUrl: row.posterUrl,
+      kind: entry.kind,
+      progress: Number(entry.payload?.progress) || 0,
+      duration: Number(entry.payload?.duration) || 0,
+      updatedAt: entry.payload?.updatedAt || row.updatedAt,
     });
+    for (const r of rows) {
+      const entries = this.parsePending(r.pendingPayload);
+      if (!entries.length) continue;
+      const sorted = [...entries].sort((a, b) => timeOf(b) - timeOf(a));
+      const fav = sorted.find((e) => e.kind === 'favorite');
+      if (fav) items.push(toItem(r, fav));
+      const progressEntry =
+        sorted.find((e) => e.kind !== 'favorite' && e.kind !== 'dislike') ??
+        sorted.find((e) => e.kind === 'dislike');
+      if (progressEntry) items.push(toItem(r, progressEntry));
+    }
+    return items;
   }
 
   // ---------------------------------------------------------------------------
@@ -819,6 +1099,7 @@ export class SyncEngine {
     await this.db.execute(`DELETE FROM sync_state`);
     await this.db.execute(`DELETE FROM sync_cursor`);
     await this.db.execute(`DELETE FROM cloud_stub`);
+    this.hydrateAttempts.clear();
   }
 
   /** 强制全量拉取（换机时「从云端覆盖本机」）。 */
