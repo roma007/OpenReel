@@ -70,6 +70,8 @@ interface PendingEntry {
   key: string;
   payload: any;
   rev?: number;
+  /** 远端记录的更新时间（payload 缺 updatedAt 时用于落库排序） */
+  updatedAt?: string;
 }
 
 interface HydrateBudget {
@@ -108,6 +110,8 @@ const MAX_HYDRATE_PER_FLUSH = 1;
 /** 存量修复只做一次（修复的是老版本 flushStubs 误删挂起数据的遗留空缺）。 */
 const STUB_REPAIR_MARKER_KIND = '__meta__';
 const STUB_REPAIR_MARKER_KEY = 'stub_repair_v1';
+/** 一次性清理旧版本跨端 e:<id> 空记录误落成的 episode=0 假历史。 */
+const LEGACY_ZERO_CLEANUP_MARKER_KEY = 'legacy_zero_history_cleanup_v1';
 
 function sqliteNow(iso = new Date().toISOString()): string {
   return iso;
@@ -214,6 +218,12 @@ export class SyncEngine {
   // ---------------------------------------------------------------------------
 
   private async pullAll(fingerprint: string): Promise<number> {
+    try {
+      await this.cleanupLegacyZeroEpisodeHistory();
+    } catch (err) {
+      // 历史脏数据清理失败不能阻塞正常同步
+      this.log(`旧版空历史清理失败：${(err as Error)?.message || err}`);
+    }
     try {
       await this.repairMissingAppliedStates();
     } catch (err) {
@@ -375,7 +385,36 @@ export class SyncEngine {
       return true;
     }
 
-    const episodeKey = String(payload.episodeKey || change.key.split('|')[1] || '0');
+    const keyEpisodeKey = change.key.split('|')[1] || '0';
+    const payloadEpisodeRaw = payload.episodeKey;
+    const payloadEpisodeKey =
+      payloadEpisodeRaw === undefined || payloadEpisodeRaw === null || payloadEpisodeRaw === ''
+        ? ''
+        : String(payloadEpisodeRaw);
+    const progressNum = Number(payload.progress) || 0;
+    const durationNum = Number(payload.duration) || 0;
+
+    // 旧版本跨端无法映射的 e:<旧设备episodeId> 空记录，payload 里 episodeKey 为 '0' 且全零；
+    // 绝不能把它当成电影集 0 写入 watch_history，否则会生成零进度假历史挤占“我的追剧”。
+    if (
+      (change.kind === 'history' || change.kind === 'line_progress') &&
+      keyEpisodeKey.startsWith('e:') &&
+      (payloadEpisodeKey === '0' || payloadEpisodeKey === '') &&
+      progressNum === 0 &&
+      durationNum === 0
+    ) {
+      return true;
+    }
+
+    // 实体键带非 0 剧集段时不能被 payload 的旧 '0' 覆盖（例如 key=s1e1 payload=0）
+    let episodeKey = payloadEpisodeKey || keyEpisodeKey || '0';
+    if (
+      keyEpisodeKey !== '0' &&
+      keyEpisodeKey !== '' &&
+      (payloadEpisodeKey === '' || payloadEpisodeKey === '0')
+    ) {
+      episodeKey = keyEpisodeKey;
+    }
     let episodeId = await this.resolveEpisodeId(mediaId, episodeKey);
     if (episodeId == null && episodeKey !== '0' && hydrateBudget) {
       // 本端只有片库索引、详情缓存已淘汰/未拉取：按需补详情把 episode 建出来再落库
@@ -384,24 +423,23 @@ export class SyncEngine {
     }
     if (episodeId == null) return false;
 
+    const updatedAt = payload.updatedAt || change.updatedAt || sqliteNow(this.nowIso());
+
     if (change.kind === 'history') {
       const existing = await this.db.selectOne<{ id: string }>(
         `SELECT id FROM watch_history WHERE media_id = ? AND (episode_id = ? OR (episode_id IS NULL AND ? = 0)) LIMIT 1`,
         [mediaId, episodeId, episodeId]
       );
-      const progress = Number(payload.progress) || 0;
-      const duration = Number(payload.duration) || 0;
-      const updatedAt = payload.updatedAt || sqliteNow(this.nowIso());
       if (existing) {
         await this.db.execute(
           `UPDATE watch_history SET progress = ?, duration = ?, updated_at = ? WHERE id = ?`,
-          [progress, duration, updatedAt, existing.id]
+          [progressNum, durationNum, updatedAt, existing.id]
         );
       } else {
         await this.db.execute(
           `INSERT INTO watch_history (id, media_id, episode_id, progress, duration, source_id, play_source_id, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
-          [`sync-${mediaId}-${episodeId}`, mediaId, episodeId, progress, duration, payload.sourceId || null, updatedAt]
+          [`sync-${mediaId}-${episodeId}`, mediaId, episodeId, progressNum, durationNum, payload.sourceId || null, updatedAt]
         );
       }
       return true;
@@ -424,9 +462,9 @@ export class SyncEngine {
           episodeId,
           playSource.id,
           sourceKey,
-          Number(payload.progress) || 0,
-          Number(payload.duration) || 0,
-          payload.updatedAt || sqliteNow(this.nowIso()),
+          progressNum,
+          durationNum,
+          updatedAt,
         ]
       );
       return true;
@@ -773,7 +811,13 @@ export class SyncEngine {
     );
     const cleanPayload: any = { ...payload };
     delete cleanPayload.__kind;
-    entries.push({ kind: change.kind, key: change.key, payload: cleanPayload, rev: change.rev });
+    entries.push({
+      kind: change.kind,
+      key: change.key,
+      payload: cleanPayload,
+      rev: change.rev,
+      updatedAt: change.updatedAt || payload.updatedAt || undefined,
+    });
     const meta = payload.meta || {};
     const yearNum = Number(meta.year);
     const title = typeof meta.title === 'string' && meta.title ? meta.title : existing?.title ?? null;
@@ -850,6 +894,7 @@ export class SyncEngine {
           payload: { ...(entry.payload || {}), mediaKey: entry.payload?.mediaKey || stub.media_key },
           deleted: false,
           rev: entry.rev ?? 0,
+          updatedAt: entry.updatedAt,
         };
         const applied = await this.applyLocalChange(change, budget);
         if (applied) {
@@ -874,6 +919,51 @@ export class SyncEngine {
       }
     }
     return flushed;
+  }
+
+  /**
+   * 一次性清理旧版跨端 e:<旧设备episodeId> 空记录误落成的零进度假历史：
+   * 只删除 sync-<mediaId>-0、episode_id=0、progress=0、duration=0，且该媒体确有 e: 云端状态的记录；
+   * 删除后清掉触发器产生的 outbox delete，避免把本地清理误推成云端删除。
+   */
+  private async cleanupLegacyZeroEpisodeHistory(): Promise<void> {
+    const done = await this.db.selectOne<{ x: number }>(
+      `SELECT 1 AS x FROM sync_state WHERE kind = ? AND entity_key = ? LIMIT 1`,
+      [STUB_REPAIR_MARKER_KIND, LEGACY_ZERO_CLEANUP_MARKER_KEY]
+    );
+    if (done) return;
+    const rows = await this.db.select<{ id: string; media_id: number; fingerprint: string | null }>(
+      `SELECT wh.id, wh.media_id, m.fingerprint
+         FROM watch_history wh
+         JOIN media m ON m.id = wh.media_id
+        WHERE wh.id LIKE 'sync-%-0'
+          AND (wh.episode_id = 0 OR wh.episode_id IS NULL)
+          AND COALESCE(wh.progress, 0) = 0
+          AND COALESCE(wh.duration, 0) = 0
+          AND m.fingerprint IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM sync_state s
+             WHERE s.kind = 'history' AND s.deleted = 0
+               AND substr(s.entity_key, 1, length(m.fingerprint) + 1) = m.fingerprint || '|'
+               AND substr(s.entity_key, length(m.fingerprint) + 2, 2) = 'e:'
+          )`
+    );
+    for (const row of rows) {
+      await this.db.execute(`DELETE FROM watch_history WHERE id = ?`, [row.id]);
+      if (row.fingerprint) {
+        await this.db.execute(
+          `DELETE FROM sync_outbox WHERE kind = 'history' AND entity_key = ? AND op = 'delete'`,
+          [`${row.fingerprint}|0`]
+        );
+      }
+    }
+    if (rows.length) this.log(`旧版空历史清理：删除 ${rows.length} 条零进度假记录`);
+    await this.db.execute(
+      `INSERT INTO sync_state (kind, entity_key, rev, deleted, updated_at)
+       VALUES (?, ?, 1, 0, ?)
+       ON CONFLICT(kind, entity_key) DO UPDATE SET updated_at = excluded.updated_at`,
+      [STUB_REPAIR_MARKER_KIND, LEGACY_ZERO_CLEANUP_MARKER_KEY, sqliteNow(this.nowIso())]
+    );
   }
 
   /**

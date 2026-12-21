@@ -1,6 +1,6 @@
 {
   "name": "@openreel/core",
-  "version": "1.0.270",
+  "version": "1.0.271",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
