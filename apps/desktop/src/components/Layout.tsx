@@ -117,7 +117,7 @@ let sourceGuideShownThisLaunch = false;
 let collectGuideShownThisLaunch = false;
 
 export function Layout() {
-  const [appVersion, setAppVersion] = useState('1.0.274');
+  const [appVersion, setAppVersion] = useState('1.0.275');
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [showUsageGuide, setShowUsageGuide] = useState(false);
   const [showSourceGuide, setShowSourceGuide] = useState(false);
@@ -278,8 +278,8 @@ export function Layout() {
         open={aiImportOpen}
         onOpenChange={handleImportClosed}
       />
-      {/* 左下角浮窗统一纵向堆叠：同步在上、采集在下，采集展开时也不会互相遮挡 */}
-      <div className="fixed bottom-4 left-4 z-50 flex flex-col items-start gap-2 pointer-events-none">
+      {/* 左下角浮窗统一纵向堆叠：同步在上、采集在下；bottom-14 避开侧栏底部「版本」入口栏 */}
+      <div className="fixed bottom-14 left-4 z-50 flex flex-col items-start gap-2 pointer-events-none">
         <SyncProgressPill />
         <CollectProgressDialog />
       </div>

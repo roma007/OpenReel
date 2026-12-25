@@ -1,6 +1,6 @@
 {
   "name": "@openreel/tv-launcher",
-  "version": "1.0.274",
+  "version": "1.0.275",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
