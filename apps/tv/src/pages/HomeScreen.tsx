@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { getSyncStore } from '@openreel/core';
 import type { Media, Episode, WatchHistory } from '@openreel/core';
 import { useThemeColors, useScaledFontSize, radius, useThemeStore } from '@openreel/expo-ui';
 import { Film, Tv, Clock, Heart, Trophy } from 'lucide-react-native';
@@ -127,6 +128,13 @@ export function HomeScreen() {
       loadUserUsageTypes();
     }, [loadHome, loadUserUsageTypes]),
   );
+
+  // 云同步完成后刷新首页收藏/观看历史/我的追剧（启动同步晚于页面挂载完成）
+  const lastSyncAt = getSyncStore()((st) => st.lastSyncAt);
+  useEffect(() => {
+    if (lastSyncAt == null) return;
+    void loadHome();
+  }, [lastSyncAt, loadHome]);
 
   // 背景图：聚焦时用首页第一条最新影片海报，失焦清空回落到默认背景图（对齐移动端 bgImageUrl）
   const setBackgroundImage = useBackgroundImageStore((s) => s.setImageUrl);

@@ -41,7 +41,7 @@ export function FavoritesScreen() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, lastSyncAt]);
 
   // 云同步：云端收藏但本机未采集（只提示，不伪造本地条目）
   useEffect(() => {

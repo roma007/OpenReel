@@ -56,7 +56,7 @@ export function HistoryScreen() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, lastSyncAt]);
 
   // 云同步：本机未采集的云端记录（只提示片名，避免伪造本地条目）
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getSyncStore } from '@openreel/core';
 import type { Media, Episode, UserUsageType, WatchHistory } from '@openreel/core';
 import { useAppStore, getProvider } from '../useAppStore';
 import { openMediaPlay } from '../utils/openMediaPlay';
@@ -49,6 +50,7 @@ export default function HomePage() {
   const [latestMedia, setLatestMedia] = useState<Media[]>([]);
 
   const provider = getProvider();
+  const lastSyncAt = getSyncStore()((s) => s.lastSyncAt);
 
   useEffect(() => {
     loadUserUsageTypes();
@@ -57,7 +59,7 @@ export default function HomePage() {
   useEffect(() => {
     void loadFavorites();
     void loadWatchHistory();
-  }, []);
+  }, [lastSyncAt]);
 
   useEffect(() => {
     (async () => {

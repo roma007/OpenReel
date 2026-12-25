@@ -27,7 +27,7 @@ export default function FavoritesPage() {
       await loadFavorites();
       setLoading(false);
     })();
-  }, []);
+  }, [lastSyncAt]);
 
   useEffect(() => {
     (async () => {

@@ -22,7 +22,7 @@ export default function HistoryPage() {
 
   useEffect(() => {
     loadWatchHistory(1);
-  }, []);
+  }, [lastSyncAt]);
 
   useEffect(() => {
     (async () => {

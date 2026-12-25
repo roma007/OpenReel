@@ -1,6 +1,6 @@
 {
   "name": "@openreel/expo-ui",
-  "version": "1.0.273",
+  "version": "1.0.274",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {

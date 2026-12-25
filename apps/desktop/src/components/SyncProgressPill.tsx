@@ -12,9 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { useAppStore } from '../useAppStore';
 import { CheckCircle2, Loader2, PauseCircle, RefreshCw, XCircle } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { getSyncStore, peekSyncService } from '@openreel/core';
 
 type PillPhase = 'hidden' | 'syncing' | 'success' | 'error';
@@ -28,11 +26,6 @@ export function SyncProgressPill() {
   const blocked = getSyncStore()((s) => s.blocked);
   const baseline = getSyncStore()((s) => s.baseline);
   const enabled = getSyncStore()((s) => s.enabled);
-
-  const collectingActive = useAppStore((s) => {
-    const progress = s.collectSourceProgress;
-    return !!progress && progress.length > 0 && s.collectTrigger !== 'full';
-  });
 
   const [phase, setPhase] = useState<PillPhase>('hidden');
   const phaseRef = useRef<PillPhase>('hidden');
@@ -97,10 +90,7 @@ export function SyncProgressPill() {
   if (phase === 'hidden') {
     if (!blockedText || baseline === 'needed') return null;
     return (
-      <div
-        className={cn('fixed left-4 z-50', collectingActive ? 'bottom-16' : 'bottom-4')}
-        data-testid="sync-progress-pill"
-      >
+      <div className="pointer-events-auto" data-testid="sync-progress-pill">
         <Button
           variant="secondary"
           size="sm"
@@ -123,10 +113,7 @@ export function SyncProgressPill() {
       : '同步完成 · 已是最新';
 
   return (
-    <div
-      className={cn('fixed left-4 z-50', collectingActive ? 'bottom-16' : 'bottom-4')}
-      data-testid="sync-progress-pill"
-    >
+    <div className="pointer-events-auto" data-testid="sync-progress-pill">
       <Button
         variant="secondary"
         size="sm"

@@ -385,6 +385,13 @@ export default function HomeScreen() {
     loadLatestMedia();
   }, [loadLatestMedia]);
 
+  // 云同步完成后刷新首页收藏/观看历史/我的追剧（启动同步晚于页面挂载完成）
+  useEffect(() => {
+    if (lastSyncAt == null) return;
+    loadFavorites();
+    loadWatchHistory(1);
+  }, [lastSyncAt, loadFavorites, loadWatchHistory]);
+
   useEffect(() => {
     if (favorites.length === 0) { setFavMediaList([]); return; }
     let cancelled = false;
