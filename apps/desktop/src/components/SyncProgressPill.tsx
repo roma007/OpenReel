@@ -17,6 +17,9 @@ import { getSyncStore, peekSyncService } from '@openreel/core';
 
 type PillPhase = 'hidden' | 'syncing' | 'success' | 'error';
 
+/** 同步成功后浮窗保留 10 秒再自动隐藏；失败/暂停提示保持显示。 */
+const SUCCESS_HIDE_MS = 10_000;
+
 export function SyncProgressPill() {
   const navigate = useNavigate();
   const running = getSyncStore()((s) => s.running);
@@ -31,10 +34,22 @@ export function SyncProgressPill() {
   const phaseRef = useRef<PillPhase>('hidden');
   const prevRunningRef = useRef(false);
   const retryingRef = useRef(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = undefined;
+    }
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  useEffect(() => {
+    return () => clearHideTimer();
+  }, [clearHideTimer]);
 
   useEffect(() => {
     const wasRunning = prevRunningRef.current;
@@ -43,6 +58,7 @@ export function SyncProgressPill() {
     if (running && !wasRunning) {
       if (trigger === 'startup' || retryingRef.current) {
         retryingRef.current = false;
+        clearHideTimer();
         setPhase('syncing');
       }
       return;
@@ -58,13 +74,19 @@ export function SyncProgressPill() {
         return;
       }
       setPhase('success');
+      clearHideTimer();
+      hideTimerRef.current = setTimeout(() => {
+        setPhase('hidden');
+        hideTimerRef.current = undefined;
+      }, SUCCESS_HIDE_MS);
     }
-  }, [running, trigger, blocked, baseline, lastError]);
+  }, [running, trigger, blocked, baseline, lastError, clearHideTimer]);
 
   const handleRetry = useCallback(() => {
     const service = peekSyncService();
     if (!service || !enabled || blocked || baseline === 'needed') return;
     retryingRef.current = true;
+    clearHideTimer();
     setPhase('syncing');
     void service
       .syncNow()
@@ -78,7 +100,7 @@ export function SyncProgressPill() {
         retryingRef.current = false;
         setPhase('hidden');
       });
-  }, [enabled, blocked, baseline]);
+  }, [enabled, blocked, baseline, clearHideTimer]);
 
   const blockedText =
     blocked === 'membership'
