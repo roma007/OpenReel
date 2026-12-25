@@ -5,6 +5,7 @@ import { CollectGuideDialog } from './CollectGuideDialog';
 import { DbMaintenanceService } from '@openreel/core';
 import { AiSourceImportDialog } from './AiSourceImportDialog';
 import { CollectProgressDialog } from './CollectProgressDialog';
+import { SyncProgressPill } from './SyncProgressPill';
 import { BackgroundLayer } from './BackgroundLayer';
 import { KidLockBanner } from './KidLockBanner';
 import { PlayerHost } from './player/PlayerHost';
@@ -116,7 +117,7 @@ let sourceGuideShownThisLaunch = false;
 let collectGuideShownThisLaunch = false;
 
 export function Layout() {
-  const [appVersion, setAppVersion] = useState('1.0.271');
+  const [appVersion, setAppVersion] = useState('1.0.272');
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [showUsageGuide, setShowUsageGuide] = useState(false);
   const [showSourceGuide, setShowSourceGuide] = useState(false);
@@ -278,6 +279,7 @@ export function Layout() {
         onOpenChange={handleImportClosed}
       />
       <CollectProgressDialog />
+      <SyncProgressPill />
       <PlayerHost />
       <div className="flex h-full">
         <aside className="w-56 shrink-0 flex flex-col bg-[var(--color-sidebar-alpha)] backdrop-blur-md">

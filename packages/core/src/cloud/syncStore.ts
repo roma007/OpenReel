@@ -9,6 +9,15 @@ import { create } from 'zustand';
 
 export type SyncBlockedReason = 'membership' | 'auth' | null;
 
+/** 同步触发来源：用于启动自动同步浮窗等 UI 区分来源。 */
+export type SyncTrigger = 'startup' | 'foreground' | 'background' | 'playback' | 'tick' | 'manual';
+
+export interface SyncRunResult {
+  pulled: number;
+  pushed: number;
+  stubbed: number;
+}
+
 /**
  * 首次登录初始化状态：
  * - unknown：还没判断（未登录/未初始化）
@@ -31,6 +40,10 @@ export interface SyncState {
   blocked: SyncBlockedReason;
   /** 正在同步 */
   running: boolean;
+  /** 当前/最近一次同步触发来源 */
+  trigger: SyncTrigger | null;
+  /** 最近一次同步结果计数（启动浮窗展示用） */
+  lastResult: SyncRunResult | null;
   baseline: SyncBaselineState;
   /** 云端已有记录数（初始化提示用） */
   cloudRecords: number;
@@ -38,6 +51,8 @@ export interface SyncState {
   setEnabled: (enabled: boolean) => void;
   setPending: (pending: number) => void;
   setRunning: (running: boolean) => void;
+  setTrigger: (trigger: SyncTrigger | null) => void;
+  setLastResult: (result: SyncRunResult | null) => void;
   setLastSyncAt: (at: number | null) => void;
   setLastError: (message: string | null) => void;
   setBlocked: (reason: SyncBlockedReason) => void;
@@ -56,6 +71,8 @@ function createSyncStore() {
     lastError: null,
     blocked: null,
     running: false,
+    trigger: null as SyncTrigger | null,
+    lastResult: null as SyncRunResult | null,
     baseline: 'unknown' as SyncBaselineState,
     cloudRecords: 0,
   };
@@ -64,6 +81,8 @@ function createSyncStore() {
     setEnabled: (enabled) => set({ enabled }),
     setPending: (pending) => set({ pending }),
     setRunning: (running) => set({ running }),
+    setTrigger: (trigger) => set({ trigger }),
+    setLastResult: (lastResult) => set({ lastResult }),
     setLastSyncAt: (lastSyncAt) => set({ lastSyncAt }),
     setLastError: (lastError) => set({ lastError }),
     setBlocked: (blocked) => set({ blocked }),

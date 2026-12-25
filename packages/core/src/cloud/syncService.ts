@@ -14,7 +14,7 @@ import type { DatabaseProvider } from '../db/provider';
 import type { AccountClient } from './accountClient';
 import { getAccountStore } from './accountStore';
 import { SyncEngine, type SyncResult } from './syncEngine';
-import { getSyncStore } from './syncStore';
+import { getSyncStore, type SyncTrigger } from './syncStore';
 
 export interface SyncServiceOptions {
   db: DatabaseProvider;
@@ -35,6 +35,8 @@ export class SyncService {
   private lastPullAt = 0;
   private lastPushAt = 0;
   private timerPaused = false;
+  /** start() 引导账号/首次同步期间置 true，避免账号 store 变更回调重复触发一次同步抢走 startup 触发源。 */
+  private bootstrapping = false;
 
   constructor(options: SyncServiceOptions) {
     let cachedFingerprint: string | null = null;
@@ -60,11 +62,14 @@ export class SyncService {
     if (this.started) return;
     this.started = true;
     this.watchAccount();
+    this.bootstrapping = true;
     try {
       await this.bootstrapIfSignedIn();
     } catch (err) {
       // 启动阶段任何失败都不能影响 App 启动，但要留下可排查的日志
       this.log(`启动同步失败：${(err as Error)?.message || err}`);
+    } finally {
+      this.bootstrapping = false;
     }
     this.startTimer();
   }
@@ -80,11 +85,11 @@ export class SyncService {
   }
 
   /** 前台：拉取 + 推送。force 忽略服务端轮询节流。 */
-  async onForeground(force = false): Promise<SyncResult | null> {
+  async onForeground(force = false, trigger: SyncTrigger = 'foreground'): Promise<SyncResult | null> {
     if (!(await this.ensureReady())) return null;
     if (!force && Date.now() - this.lastPullAt < 5_000) return null;
     this.lastPullAt = Date.now();
-    return this.run(() => this.engine.syncNow({ force }));
+    return this.run(() => this.engine.syncNow({ force }), trigger);
   }
 
   /** 退到后台 / 锁屏：把本地改动推上去（10 秒内重复触发只跑一次，避免焦点抖动刷请求）。 */
@@ -92,7 +97,7 @@ export class SyncService {
     if (!(await this.ensureReady())) return null;
     if (Date.now() - this.lastPushAt < 10_000) return null;
     this.lastPushAt = Date.now();
-    return this.run(() => this.engine.pushNow());
+    return this.run(() => this.engine.pushNow(), 'background');
   }
 
   /** 播放暂停 / 切集 / 退出播放页：推送（5 秒节流，进度写入本来就很频繁）。 */
@@ -100,20 +105,20 @@ export class SyncService {
     if (!(await this.ensureReady())) return null;
     if (Date.now() - this.lastPushAt < 5_000) return null;
     this.lastPushAt = Date.now();
-    return this.run(() => this.engine.pushNow());
+    return this.run(() => this.engine.pushNow(), 'playback');
   }
 
   /** 前台定时轮询：只拉取。 */
   async tick(): Promise<SyncResult | null> {
     if (!(await this.ensureReady())) return null;
     if (this.timerPaused) return null;
-    return this.run(() => this.engine.pullNow());
+    return this.run(() => this.engine.pullNow(), 'tick');
   }
 
   /** 「立即同步」按钮。 */
   async syncNow(): Promise<SyncResult | null> {
     if (!(await this.ensureReady())) return null;
-    return this.run(() => this.engine.syncNow({ force: true }));
+    return this.run(() => this.engine.syncNow({ force: true }), 'manual');
   }
 
   /** 账号页退出登录前调用：尽量把未推送的本地改动先送上去。 */
@@ -178,6 +183,7 @@ export class SyncService {
   }
 
   private async onAccountChanged(prevPhase: string): Promise<void> {
+    if (this.bootstrapping) return;
     if (!this.isSignedIn()) {
       if (prevPhase === 'signedIn') {
         // 用户主动退出（账号页已先 flush）或令牌失效：清掉同步簿记，避免换账号串数据
@@ -226,7 +232,7 @@ export class SyncService {
       this.log(`初始化判断失败：${(err as Error)?.message || err}`);
       return;
     }
-    await this.onForeground(true);
+    await this.onForeground(true, 'startup');
   }
 
   private async refreshEnabled(): Promise<void> {
@@ -282,12 +288,22 @@ export class SyncService {
     store.getState().setBaseline('needed');
   }
 
-  private async run(fn: () => Promise<SyncResult>): Promise<SyncResult | null> {
+  private async run(fn: () => Promise<SyncResult>, trigger: SyncTrigger): Promise<SyncResult | null> {
     const store = getSyncStore();
     if (store.getState().baseline === 'needed') return null; // 等用户选初始化方向，避免互相覆盖
+    if (!store.getState().running) {
+      // 并发触发（例如启动同步进行中又收到 focus/60 秒轮询）保留首个触发来源与重置结果
+      store.getState().setTrigger(trigger);
+      store.getState().setLastResult(null);
+    }
     store.getState().setRunning(true);
     try {
       const result = await fn();
+      store.getState().setLastResult({
+        pulled: result.pulled || 0,
+        pushed: result.pushed || 0,
+        stubbed: result.stubbed || 0,
+      });
       if (result.blocked === 'membership') {
         store.getState().setEnabled(false);
         store.getState().setBlocked('membership');
@@ -305,6 +321,9 @@ export class SyncService {
       }
       await this.refreshPending();
       return result;
+    } catch (err) {
+      store.getState().setLastError((err as Error)?.message || '同步失败');
+      throw err;
     } finally {
       store.getState().setRunning(false);
     }
