@@ -90,7 +90,7 @@ export function CollectProgressDialog() {
 
   if (!expanded) {
     return (
-      <div className="pointer-events-auto">
+      <div className="pointer-events-auto relative z-0 shrink-0">
         <Button
           variant="secondary"
           size="sm"
@@ -112,7 +112,7 @@ export function CollectProgressDialog() {
   }
 
   return (
-    <div className="pointer-events-auto w-80 max-h-[70vh] rounded-lg bg-card shadow-lg overflow-hidden">
+    <div className="pointer-events-auto relative z-0 shrink-0 w-80 max-h-[70vh] rounded-lg bg-card shadow-lg overflow-hidden">
       <div className="flex items-center justify-between px-4 py-3">
         <h3 className="text-sm font-semibold">
           {allDone ? '采集完成' : '增量采集中...'}

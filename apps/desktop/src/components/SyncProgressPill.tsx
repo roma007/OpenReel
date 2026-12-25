@@ -90,7 +90,7 @@ export function SyncProgressPill() {
   if (phase === 'hidden') {
     if (!blockedText || baseline === 'needed') return null;
     return (
-      <div className="pointer-events-auto" data-testid="sync-progress-pill">
+      <div className="pointer-events-auto relative z-10 shrink-0" data-testid="sync-progress-pill">
         <Button
           variant="secondary"
           size="sm"
@@ -113,7 +113,7 @@ export function SyncProgressPill() {
       : '同步完成 · 已是最新';
 
   return (
-    <div className="pointer-events-auto" data-testid="sync-progress-pill">
+    <div className="pointer-events-auto relative z-10 shrink-0" data-testid="sync-progress-pill">
       <Button
         variant="secondary"
         size="sm"
